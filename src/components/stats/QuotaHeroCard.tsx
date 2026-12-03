@@ -66,7 +66,7 @@ const RadialRing: React.FC<RadialRingProps> = ({ fraction, label, gradientId, st
 
 interface WeeklyPoolRenderConfig {
   pool: QuotaPoolId;
-  titleKey: 'weeklyGeminiTitle' | 'weeklyClaudeTitle' | 'weeklyArgonTitle';
+  titleKey: 'weeklyGeminiTitle' | 'weeklyClaudeTitle';
   gradientId: string;
   startColor: string;
   endColor: string;
@@ -92,15 +92,6 @@ const WEEKLY_POOL_CONFIGS: WeeklyPoolRenderConfig[] = [
     endColor: '#ea580c',
     usedId: 'ringClaudeWeekUsed',
     capId: 'ringClaudeWeekCap',
-  },
-  {
-    pool: 'argon',
-    titleKey: 'weeklyArgonTitle',
-    gradientId: 'ringArgonGrad',
-    startColor: '#06b6d4',
-    endColor: '#6366f1',
-    usedId: 'ringArgonWeekUsed',
-    capId: 'ringArgonWeekCap',
   },
 ];
 

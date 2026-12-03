@@ -21,6 +21,7 @@ module.exports = {
   WINDOW_REQUEST_SYNC: '__ANTIGRAVITY_REQUEST_SYNC__',
   WINDOW_SYNC_BRIDGE: '__ANTIGRAVITY_SYNC_BRIDGE__',
   WINDOW_LIVE_QUOTA: '__ANTIGRAVITY_LIVE_QUOTA__',
+  WINDOW_PREFS: '__ANTIGRAVITY_PREFS__',
   WINDOW_API: 'AntigravityStats',
 
   // IPC channel (preload bridge) and the renderer-side CustomEvent mirroring it.
@@ -31,6 +32,7 @@ module.exports = {
   EVENT_STATS_UPDATED: 'antigravity:stats-updated',
   EVENT_QUOTA_UPDATED: 'antigravity:quota-updated',
   EVENT_LANGUAGE_CHANGED: 'antigravity:language-changed',
+  EVENT_PREFS_UPDATED: 'antigravity:prefs-updated',
 
   // Native IDE host: restricted to its workbench main frame by the loader.
   MARKER_IDE_MAIN_HOOK: '__ANTIGRAVITY_IDE_STATS_INJECTION__',

@@ -25,37 +25,62 @@ function resolveAntigravityDir(explicitDir) {
 // the repeat cost to one statSync; the short TTL is a safety net for coarse-mtime filesystems.
 // A failed read is not cached: a transient lock must not pin a stale run state.
 const RUNNING_SNAPSHOT_TTL_MS = 1500;
-let runningSnapshot = null; // { path, fingerprint, set, at }
+let summariesSnapshot = null; // { path, fingerprint, running, titles, at }
 
-function readRunningSessions(dataDir) {
-  const running = new Set();
+function normalizeSummaryTitle(title, preview) {
+  const raw = (typeof title === 'string' && title.trim())
+    ? title
+    : (typeof preview === 'string' && preview.trim() ? preview : '');
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return null;
+  return collapsed.length > 120 ? `${collapsed.slice(0, 119)}…` : collapsed;
+}
+
+function readConversationSummaries(dataDir) {
+  const empty = { running: new Set(), titles: new Map() };
   const summaryPath = path.join(dataDir, 'conversation_summaries.db');
   if (!fs.existsSync(summaryPath)) {
-    runningSnapshot = null;
-    return running;
+    summariesSnapshot = null;
+    return empty;
   }
 
   let fingerprint = null;
   try {
     fingerprint = getFileFingerprint(summaryPath, true);
   } catch (err) {
-    return running;
+    return empty;
   }
-  const cached = runningSnapshot;
+  const cached = summariesSnapshot;
   if (cached && cached.path === summaryPath && fingerprintsEqual(cached.fingerprint, fingerprint)
     && Date.now() - cached.at < RUNNING_SNAPSHOT_TTL_MS) {
-    return cached.set;
+    return { running: cached.running, titles: cached.titles };
   }
 
   let db = null;
   try {
     db = new DatabaseSync(summaryPath, { readOnly: true });
-    for (const row of db.prepare('SELECT conversation_id, status, not_fully_idle FROM conversation_summaries').all()) {
+    const columns = new Set(
+      db.prepare('PRAGMA table_info(conversation_summaries)').all().map(col => col.name)
+    );
+    const selectCols = ['conversation_id', 'status', 'not_fully_idle'];
+    const hasTitle = columns.has('title');
+    const hasPreview = columns.has('preview');
+    if (hasTitle) selectCols.push('title');
+    if (hasPreview) selectCols.push('preview');
+
+    const running = new Set();
+    const titles = new Map();
+    for (const row of db.prepare(`SELECT ${selectCols.join(', ')} FROM conversation_summaries`).all()) {
       if (row.status !== 'CASCADE_RUN_STATUS_IDLE' || Number(row.not_fully_idle) === 1) {
         running.add(row.conversation_id);
       }
+      if (hasTitle || hasPreview) {
+        const normalized = normalizeSummaryTitle(row.title, row.preview);
+        if (normalized) titles.set(row.conversation_id, normalized);
+      }
     }
-    runningSnapshot = { path: summaryPath, fingerprint, set: running, at: Date.now() };
+    summariesSnapshot = { path: summaryPath, fingerprint, running, titles, at: Date.now() };
+    return { running, titles };
   } catch (err) {
     // Summaries DB busy/locked while the host writes: treat everything as idle. Keep the
     // previous snapshot so a lock does not turn every heartbeat tick into a fresh open.
@@ -64,7 +89,13 @@ function readRunningSessions(dataDir) {
       try { db.close(); } catch {}
     }
   }
-  return running;
+  return empty;
+}
+
+function readSessionTitle(sessionId, dataDir) {
+  if (!sessionId || typeof sessionId !== 'string') return null;
+  if (sessionId.includes('..') || sessionId.includes('/') || sessionId.includes('\\')) return null;
+  return readConversationSummaries(resolveAntigravityDir(dataDir)).titles.get(sessionId) || null;
 }
 
 // In-memory incremental cache for unmodified databases
@@ -74,7 +105,7 @@ let lastScanTime = 0;
 let lastAggregatedStats = null;
 let lastAggregatedDir = null;
 const FAST_SCAN_TTL = 300; // 300ms throttle for back-to-back incremental calls
-const PERSIST_CACHE_VERSION = 12;
+const PERSIST_CACHE_VERSION = 13;
 const CACHE_FLUSH_DELAY_MS = 50;
 const CACHE_LOCK_MAX_AGE_MS = 10000;
 let cacheDirty = false;
@@ -397,9 +428,9 @@ function decodeGenMetadata(buf) {
 
 const OFFICIAL_MODEL_PRICING = {
   'gemini-4-carbon': {
-    inputPerM: 2.00,
-    cacheReadPerM: 0.10,
-    outputPerM: 10.00,
+    inputPerM: 4.00,
+    cacheReadPerM: 0.20,
+    outputPerM: 20.00,
     pool: 'gemini',
   },
   'gemini-4-neon': {
@@ -407,12 +438,6 @@ const OFFICIAL_MODEL_PRICING = {
     cacheReadPerM: 0.15,
     outputPerM: 15.00,
     pool: 'gemini',
-  },
-  'gemini-4-argon': {
-    inputPerM: 2.00,
-    cacheReadPerM: 0.10,
-    outputPerM: 10.00,
-    pool: 'argon',
   },
   'gemini-4-hydrogen': {
     inputPerM: 1.50,
@@ -493,7 +518,6 @@ function resolveOfficialModelId(modelName) {
   }
   if (m.includes('carbon')) return 'gemini-4-carbon';
   if (m.includes('neon')) return 'gemini-4-neon';
-  if (m.includes('argon')) return 'gemini-4-argon';
   // worker must match before orchestrator and flash
   if (
     m.includes('hydrogen') ||
@@ -519,7 +543,7 @@ function resolveOfficialModelId(modelName) {
     if (hasModelVersion(m, 5, 5)) return 'claude-sonnet-5-5';
     if (hasModelVersion(m, 4, 6)) return 'claude-sonnet-4-6';
   }
-  if (m.includes('orchestrator')) return 'gemini-4-argon';
+  if (m.includes('orchestrator')) return 'gemini-4-carbon';
 
   return null;
 }
@@ -939,13 +963,6 @@ function computeStats(force = false, dataDir) {
             fileDailyMap = cached.dailyMap;
             generationDates = cached.generationDates || [];
             generationTimestampsMs = cached.generationTimestampsMs || [];
-
-            for (const [k, v] of fileDailyMap) {
-              if (!realDailyMap.has(k)) realDailyMap.set(k, { tokens: 0, tasks: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0, responseTokens: 0, costUsd: 0 });
-              const e = realDailyMap.get(k);
-              e.tasks += v.tasks;
-              realActiveDates.add(k);
-            }
           } else {
             const content = fs.readFileSync(transcriptPath, 'utf8');
             const lines = content.split('\n');
@@ -959,7 +976,6 @@ function computeStats(force = false, dataDir) {
                   const t = dt.getTime();
                   if (Number.isFinite(t)) {
                     const dateKey = toLocalDateKey(dt);
-                    realActiveDates.add(dateKey);
 
                     if (!fileDailyMap.has(dateKey)) {
                       fileDailyMap.set(dateKey, { tasks: 0 });
@@ -992,17 +1008,12 @@ function computeStats(force = false, dataDir) {
               transcriptCache.set(transcriptPath, parsedTranscriptEntry);
               markCacheDirty();
             }
-
-            for (const [k, v] of fileDailyMap) {
-              if (!realDailyMap.has(k)) realDailyMap.set(k, { tokens: 0, tasks: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0, responseTokens: 0, costUsd: 0 });
-              const e = realDailyMap.get(k);
-              e.tasks += v.tasks;
-            }
           }
 
           // Pair SQLite usage rows with transcript planner responses, falling back
           // to the latest known date or the session's database modification date.
           const sessionData = sessionMetrics.get(sessionId);
+          let dbComplete = false;
           if (sessionData) {
             const fallbackTs = sessionData.mtimeMs || Date.now();
             const fallbackDateKey = toLocalDateKey(fallbackTs);
@@ -1010,10 +1021,27 @@ function computeStats(force = false, dataDir) {
             const dbTimestamps = sessionData.generationTimestampsMs || [];
             // Exact per-generation step timestamps win whenever they cover every usage row; a
             // transcript trimmed by the auto-cleaner only knows its own tail and would clamp the rest.
-            const dbComplete = dbDates.length >= sessionData.generationUsages.length && dbTimestamps.length >= sessionData.generationUsages.length;
+            dbComplete = dbDates.length >= sessionData.generationUsages.length && dbTimestamps.length >= sessionData.generationUsages.length;
             const effectiveDates = dbComplete ? dbDates : generationDates.length > 0 ? generationDates : dbDates;
             const effectiveTimestamps = dbComplete ? dbTimestamps : generationTimestampsMs.length > 0 ? generationTimestampsMs : dbTimestamps;
-            accumulateGenerations(pairGenerationDates(sessionData.generationUsages, effectiveDates, fallbackDateKey, effectiveTimestamps, fallbackTs));
+            const pairs = pairGenerationDates(sessionData.generationUsages, effectiveDates, fallbackDateKey, effectiveTimestamps, fallbackTs);
+            for (const { date } of pairs) realActiveDates.add(date);
+            accumulateGenerations(pairs);
+          }
+
+          // Merge per-day task counts taking the higher count between SQLite and transcript:
+          // preserves full history when auto-cleaner trims/empties transcripts while still
+          // reflecting newly appended transcript entries before SQLite flushes.
+          const mergedTaskDates = new Set(fileDailyMap.keys());
+          if (sessionData?.dailyTasks) {
+            for (const dKey of sessionData.dailyTasks.keys()) mergedTaskDates.add(dKey);
+          }
+          for (const dKey of mergedTaskDates) {
+            const fileTasks = fileDailyMap.get(dKey)?.tasks || 0;
+            const dbTasks = sessionData?.dailyTasks?.get(dKey) || 0;
+            if (!realDailyMap.has(dKey)) realDailyMap.set(dKey, { tokens: 0, tasks: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0, responseTokens: 0, costUsd: 0 });
+            realDailyMap.get(dKey).tasks += Math.max(fileTasks, dbTasks);
+            realActiveDates.add(dKey);
           }
           processedSessions.add(sessionId);
 
@@ -1058,7 +1086,7 @@ function computeStats(force = false, dataDir) {
   // Phase 3: Aggregate final lifetime metrics from SQLite usage rows.
   let realTotalTokens = 0;
   const sessionsSummary = {};
-  const runningSessions = readRunningSessions(agDir);
+  const summaries = readConversationSummaries(agDir);
   // Full live detail is only needed where a pill or IDE status bar can still point at it:
   // running sessions, anything touched in the last day, and the single newest session (so
   // "the last conversation" survives even after days idle).
@@ -1072,10 +1100,11 @@ function computeStats(force = false, dataDir) {
     realTotalTokens += finalTokens;
 
     const sessionCostRounded = metrics.costUsd;
-    const isRunning = runningSessions.has(sId);
+    const isRunning = summaries.running.has(sId);
+    const title = summaries.titles.get(sId) || null;
     const lastActiveAt = metrics.mtimeMs || null;
 
-    const summary = { ...buildSessionSummary(sId, metrics, isRunning), costUsd: sessionCostRounded };
+    const summary = { ...buildSessionSummary(sId, metrics, isRunning, title), costUsd: sessionCostRounded };
     if (isRunning || (lastActiveAt !== null && nowMs - lastActiveAt < SESSION_LIVE_WINDOW_MS)) {
       sessionsSummary[sId] = summary;
     }
@@ -1399,20 +1428,82 @@ function extractSessionPerformanceMetrics(dbOrSteps) {
 }
 
 const CONTEXT_LIMIT_TIERS = [256000, 512000, 1000000, 2000000];
-const DOUBLED_OFFICIAL_MODELS = new Set(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'claude-opus-5-5']);
+const DOUBLED_OFFICIAL_MODELS = new Set(['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'claude-opus-5-5']);
+
+function stepUpContextTier(baseLimit, tokens) {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= baseLimit) return baseLimit;
+  return CONTEXT_LIMIT_TIERS.find(t => tokens <= t) || Math.ceil(tokens / 100000) * 100000;
+}
+
+function isDelimiterBoundaryPrefix(full, prefix) {
+  if (full === prefix) return true;
+  if (!full.startsWith(prefix)) return false;
+  const next = full[prefix.length];
+  return next === '-' || next === '_' || next === '.';
+}
+
+function isValidContextLimit(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1000;
+}
+
+function findLiveContextLimit(modelName, liveLimits) {
+  const raw = typeof modelName === 'string' ? modelName.trim() : '';
+  if (!raw || !liveLimits || typeof liveLimits !== 'object') return null;
+  if (Object.hasOwn(liveLimits, raw) && isValidContextLimit(liveLimits[raw])) return liveLimits[raw];
+
+  const matchNormalized = targetNorm => {
+    if (!targetNorm) return null;
+    if (Object.hasOwn(liveLimits, targetNorm) && isValidContextLimit(liveLimits[targetNorm])) {
+      return liveLimits[targetNorm];
+    }
+    const matches = Object.entries(liveLimits)
+      .filter(([, v]) => isValidContextLimit(v))
+      .map(([k, v]) => [k.toLowerCase(), v])
+      .filter(([kn]) => kn && (isDelimiterBoundaryPrefix(targetNorm, kn) || isDelimiterBoundaryPrefix(kn, targetNorm)))
+      .sort((a, b) => b[0].length - a[0].length);
+    return matches.length > 0 ? matches[0][1] : null;
+  };
+
+  const norm = raw.toLowerCase().replace(/[()]/g, '').replace(/\s+/g, '-');
+  const direct = matchNormalized(norm);
+  if (direct !== null) return direct;
+  if (norm.startsWith('orchestrator-')) return matchNormalized(norm.slice('orchestrator-'.length));
+  return null;
+}
 
 /**
- * Resolves the effective context window limit and sniffs observed compaction peaks.
- * Argon, Carbon, Hydrogen, Neon, Claude Opus 5.5, and Argon-backed Orchestrator default to 512K; exceeding any tier steps up cleanly.
+ * Resolves a verified context window limit from host-reported limits or known official
+ * model tiers. Host limits are authoritative; only inferred tiers step up with observed tokens. Returns null
+ * when the model is empty or unrecognized rather than fabricating a 256K default.
+ */
+function resolveVerifiedContextLimit({ modelName = '', promptTokens = 0, liveLimits = null } = {}) {
+  const liveLimit = findLiveContextLimit(modelName, liveLimits);
+  if (liveLimit !== null) return liveLimit;
+  const official = resolveOfficialModelId(modelName);
+  if (!official) return null;
+  const baseLimit = DOUBLED_OFFICIAL_MODELS.has(official) ? 512000 : 256000;
+  return stepUpContextTier(baseLimit, promptTokens);
+}
+
+/**
+ * Resolves the current model's context limit and compaction peaks from its own history.
+ * Carbon, Hydrogen, Neon, Claude Opus 5.5, and Carbon-backed Orchestrator default to 512K; exceeding any tier steps up cleanly.
  */
 function resolveContextLimit({ modelName = '', usages = [], promptTokens = 0 } = {}) {
   const official = resolveOfficialModelId(modelName);
+  const currentModel = official || String(modelName || '').trim().toLowerCase();
   const baseLimit = official && DOUBLED_OFFICIAL_MODELS.has(official) ? 512000 : 256000;
   let peakPrompt = promptTokens > 0 ? promptTokens : 0;
   let observedCompactionTokens = null;
   let prevPrompt = 0;
 
   for (const u of usages) {
+    const usageModel = resolveOfficialModelId(u.modelName) || String(u.modelName || '').trim().toLowerCase();
+    if (!currentModel || usageModel !== currentModel) {
+      // A model switch or missing identity cannot establish a compaction boundary.
+      prevPrompt = 0;
+      continue;
+    }
     const p = (u.inputTokens || 0) + (u.cacheReadTokens || 0);
     if (p > peakPrompt) peakPrompt = p;
     if (prevPrompt >= 100000 && p > 0 && p < prevPrompt * 0.7) {
@@ -1421,10 +1512,7 @@ function resolveContextLimit({ modelName = '', usages = [], promptTokens = 0 } =
     prevPrompt = p;
   }
 
-  let limitTokens = baseLimit;
-  if (peakPrompt > limitTokens) {
-    limitTokens = CONTEXT_LIMIT_TIERS.find(t => peakPrompt <= t) || Math.ceil(peakPrompt / 100000) * 100000;
-  }
+  const limitTokens = stepUpContextTier(baseLimit, peakPrompt);
   return { limitTokens, observedCompactionTokens };
 }
 
@@ -1508,7 +1596,7 @@ function buildSessionTelemetry({
   };
 }
 
-function buildSessionSummary(sId, metrics, isRunning) {
+function buildSessionSummary(sId, metrics, isRunning, title = null) {
   const usages = metrics.generationUsages;
   const lastUsage = usages.length > 0 ? usages[usages.length - 1] : null;
   const promptTokens = lastUsage ? (lastUsage.inputTokens + lastUsage.cacheReadTokens) : 0;
@@ -1529,6 +1617,7 @@ function buildSessionSummary(sId, metrics, isRunning) {
     limitTokens,
   });
   return {
+    ...(title ? { title } : {}),
     isRunning,
     turnCalls,
     turnTokens,
@@ -1569,9 +1658,15 @@ function readSingleSession(sessionId, dataDir) {
     hydrateCacheFromDisk(agDir);
     const { metrics } = readSessionSnapshot(path.join(agDir, 'conversations', `${sessionId}.db`));
     if (!metrics) return null;
+    const summaries = readConversationSummaries(agDir);
     return {
       sessionId,
-      ...buildSessionSummary(sessionId, metrics, readRunningSessions(agDir).has(sessionId)),
+      ...buildSessionSummary(
+        sessionId,
+        metrics,
+        summaries.running.has(sessionId),
+        summaries.titles.get(sessionId) || null,
+      ),
       totalThinkingTokens: metrics.thinkingTokens,
       totalResponseTokens: metrics.responseTokens,
       turnOutputTokens: metrics.turnOutputTokens,
@@ -1585,8 +1680,10 @@ function readSingleSession(sessionId, dataDir) {
 module.exports = {
   computeStats,
   readSingleSession,
+  readSessionTitle,
   extractSessionPerformanceMetrics,
   resolveContextLimit,
+  resolveVerifiedContextLimit,
   buildSessionTelemetry,
   pairGenerationDates,
   decodeVarint,

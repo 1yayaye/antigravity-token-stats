@@ -2,6 +2,27 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
+## [1.8.4] - 2026-12-03
+
+### Added
+- **Desktop Installer Preferences, One-Click Reapply & Update Hints (`hosts/antigravity/installer/`)**:
+  - Added `PreferencesStore.cs` and `--reapply` CLI / GUI support to persist selected components and proxy settings in `preferences.json`, enabling one-click re-patching after official Antigravity client updates.
+  - Added an explicit bilingual note under Optional Components reminding users that updating optional features (local proxy, Chinese pack, status bar widget) requires keeping the corresponding boxes checked.
+- **Persistent Status Bar Display Mode (`src/components/statusbar/StatusBar.tsx`, `hosts/antigravity/scripts/loader.cjs`, `src/injection-contract.cjs`)**:
+  - Persisted `statusBarDisplayMode` via `preferences.json` and `set-ui-pref` IPC (`WINDOW_PREFS` / `EVENT_PREFS_UPDATED`) so display mode survives client updates and stays synced across split panes.
+
+### Improved & Fixed
+- **Proxy Ownership Protection (`scripts/proxy-manager.cjs`, `hosts/antigravity/installer/Services/ProxyInstaller.cs`)**:
+  - Verified `_managed_by` metadata and vendor DLL SHA256 before overwriting or removing `version.dll` and `config.json`, preventing accidental loss of third-party proxy files.
+- **ASAR & `.unpacked` Commit Ordering (`hosts/antigravity/scripts/patch-antigravity.cjs`, `unpatch-antigravity.cjs`, `AsarPatcher.cs`)**:
+  - Ordered `.unpacked` directory operations before committing `app.asar` on backup, patch, and unpatch so directory lock failures never cause retries to misreport pristine factory state.
+- **Quota, Context Limit & Trimmed Transcript Accuracy (`src/services/pricing-service.ts`, `src/utils/telemetry-format.ts`, `scripts/aggregate-stats.cjs`, `QuotaHeroCard.tsx`)**:
+  - Removed deprecated Argon pool UI card, fixed `parseQuotaSummaryResponse` to accept top-level `buckets` without `groups`, made desktop `resolveModelContextLimit` respect authoritative host `liveLimits`, and merged SQLite `dailyTasks` with transcript counts per day so trimmed/empty transcripts no longer drop historical tasks or active days.
+
+### Release Notes (补充说明)
+- **Scope**: Release asset `antigravity-token-stats-v1.8.4-setup.exe` targets **Antigravity Desktop only**.
+- **Update Behavior**: When updating via the desktop GUI installer, keep the desired optional components (**本地进程代理**, **中文翻译包**, **状态栏小部件**) checked so they are installed/updated together.
+
 ## [1.8.3] - 2026-11-21
 
 ### Added

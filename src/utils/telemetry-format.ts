@@ -29,7 +29,7 @@ export function formatCompactTokens(tokens: number | null | undefined): string {
 // Keep tier steps and doubled-model rules aligned with scripts/aggregate-stats.cjs (resolveContextLimit).
 const CONTEXT_LIMIT_TIERS = [256000, 512000, 1000000, 2000000];
 const DOUBLED_CONTEXT_MODEL_RE =
-  /(?:^|[^a-z0-9])(argon|carbon|hydrogen|neon|worker)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])gemini[-_.]?4[-_.](?:low|medium|high|xhigh)(?:$|[^a-z0-9])|(?:^|[^a-z0-9])opus[-_.\s]*5[._-]5(?:$|[^a-z0-9])/i;
+  /(?:^|[^a-z0-9])(carbon|hydrogen|neon|worker)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])gemini[-_.]?4[-_.](?:low|medium|high|xhigh)(?:$|[^a-z0-9])|(?:^|[^a-z0-9])opus[-_.\s]*5[._-]5(?:$|[^a-z0-9])/i;
 const ORCHESTRATOR_ONLY_RE = /(?:^|[^a-z0-9])orchestrator(?:[^a-z0-9]|$)/i;
 const NON_DOUBLED_MODEL_RE = /(?:^|[^a-z0-9])(claude|opus|sonnet|gpt)(?:[^a-z0-9]|$)/i;
 
@@ -51,7 +51,7 @@ function findLiveLimit(norm: string, liveLimits: Record<string, number>): number
 
 /**
  * Resolves the context window limit for a model display label or ID.
- * Prefers host-provided live limits, defaults Argon/Carbon/Hydrogen/Neon and Claude Opus 5.5 to 512K,
+ * Prefers host-provided live limits, defaults Carbon/Hydrogen/Neon and Claude Opus 5.5 to 512K,
  * and steps up tiers if observed usedTokens exceeds the baseline.
  */
 export function resolveModelContextLimit(
@@ -68,6 +68,7 @@ export function resolveModelContextLimit(
     if (!limit && norm.startsWith('orchestrator-')) {
       limit = findLiveLimit(norm.slice('orchestrator-'.length), liveLimits);
     }
+    if (limit > 0) return limit;
   }
 
   if (!limit) {

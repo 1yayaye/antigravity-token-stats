@@ -123,8 +123,8 @@ export function useQuotaMetrics(stats: AggregatedStats): QuotaMetrics {
   }, [isAutoSelected, selectedTier]);
 
   const metrics = useMemo(
-    () => computeQuotaCycleMetrics(stats, liveQuota, selectedTier, nowMs),
-    [stats, liveQuota, selectedTier, nowMs]
+    () => computeQuotaCycleMetrics(stats, liveQuota, nowMs),
+    [stats, liveQuota, nowMs]
   );
 
   const setTier = (tier: SubscriptionTierId) => {

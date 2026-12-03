@@ -123,10 +123,8 @@ async function main() {
               hasMonthly: text.includes('月额度') || text.includes('4周折算总容量') || text.includes('Monthly'),
               hasGemini: text.includes('Gemini 系列') || text.includes('Gemini Models'),
               hasClaude: text.includes('Claude & GPT') || text.includes('Claude'),
-              hasArgon: text.includes('Gemini 4 Argon') || text.includes('Argon'),
               weekUsed: document.getElementById('ringWeekUsed')?.textContent || null,
               claudeWeekUsed: document.getElementById('ringClaudeWeekUsed')?.textContent || null,
-              argonWeekUsed: document.getElementById('ringArgonWeekUsed')?.textContent || null,
               monthUsed: document.getElementById('ringMonthUsed')?.textContent || null,
               textSnippet: text.split('\\n').filter(Boolean).slice(0, 20)
             };

@@ -4,7 +4,7 @@ import { EVENT_QUOTA_UPDATED, EVENT_REQUEST_SYNC, EVENT_STATS_UPDATED, WINDOW_LI
 
 let lastQuotaFetchTime = 0;
 let quotaFetchInFlight: Promise<LiveQuotaSummary | null> | null = null;
-const QUOTA_CACHE_TTL_MS = 30_000;
+const QUOTA_CACHE_TTL_MS = 180_000;
 
 function extractModelContextLimits(userStatus: any): Record<string, number> | undefined {
   const configs = userStatus?.cascadeModelConfigData?.clientModelConfigs;

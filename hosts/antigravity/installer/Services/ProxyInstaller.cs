@@ -7,6 +7,35 @@ namespace AntiTokenSetup.Services
     public static class ProxyInstaller
     {
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+        private const string ManagedById = "antigravity-token-stats";
+
+        private static bool IsManagedConfig(string configPath)
+        {
+            if (!File.Exists(configPath)) return false;
+            try
+            {
+                var existing = JsonHelper.DeserializeObject(File.ReadAllText(configPath, Encoding.UTF8));
+                return existing != null &&
+                    string.Equals(JsonHelper.GetString(existing, "_managed_by"), ManagedById, StringComparison.Ordinal);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool MatchesSha256(string filePath, string expectedHash)
+        {
+            if (string.IsNullOrEmpty(expectedHash) || !File.Exists(filePath)) return false;
+            try
+            {
+                return string.Equals(EmbeddedAssets.ComputeFileSha256Hex(filePath), expectedHash, StringComparison.Ordinal);
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         public static void Install(string appRootDir, string host, int port, string type, Action<string> log = null)
         {
@@ -26,18 +55,24 @@ namespace AntiTokenSetup.Services
             string embeddedHash = EmbeddedAssets.ComputeSha256Hex(embeddedDll);
 
             string targetDll = Path.Combine(appRootDir, "version.dll");
-            bool needsDllCopy = true;
-            if (File.Exists(targetDll))
+            string targetConfig = Path.Combine(appRootDir, "config.json");
+            bool managedConfig = IsManagedConfig(targetConfig);
+            bool dllExists = File.Exists(targetDll);
+            bool dllMatchesEmbedded = dllExists && MatchesSha256(targetDll, embeddedHash);
+
+            if (dllExists && !dllMatchesEmbedded && !managedConfig)
             {
-                try
-                {
-                    if (string.Equals(EmbeddedAssets.ComputeFileSha256Hex(targetDll), embeddedHash, StringComparison.Ordinal))
-                    {
-                        needsDllCopy = false;
-                        log?.Invoke("   ✓ version.dll already matches embedded binary (skipped overwrite).");
-                    }
-                }
-                catch { }
+                throw new InvalidOperationException("Refusing to overwrite existing version.dll not managed by antigravity-token-stats.");
+            }
+            if (File.Exists(targetConfig) && !managedConfig && !dllMatchesEmbedded)
+            {
+                throw new InvalidOperationException("Refusing to overwrite existing config.json not managed by antigravity-token-stats.");
+            }
+
+            bool needsDllCopy = !dllMatchesEmbedded;
+            if (!needsDllCopy)
+            {
+                log?.Invoke("   ✓ version.dll already matches embedded binary (skipped overwrite).");
             }
 
             if (needsDllCopy)
@@ -64,7 +99,6 @@ namespace AntiTokenSetup.Services
 
             string templateJson = EmbeddedAssets.ReadText("proxy-config-template.json");
             var templateConfig = JsonHelper.DeserializeObject(templateJson);
-            string targetConfig = Path.Combine(appRootDir, "config.json");
 
             System.Collections.Generic.Dictionary<string, object> config = null;
             if (File.Exists(targetConfig))
@@ -126,8 +160,16 @@ namespace AntiTokenSetup.Services
             bool removedAny = false;
             string targetDll = Path.Combine(appRootDir, "version.dll");
             string targetConfig = Path.Combine(appRootDir, "config.json");
+            bool managedConfig = IsManagedConfig(targetConfig);
+            string embeddedHash = null;
+            try
+            {
+                embeddedHash = EmbeddedAssets.ComputeSha256Hex(EmbeddedAssets.ReadBytes("version.dll"));
+            }
+            catch { }
+            bool managedDll = File.Exists(targetDll) && (managedConfig || MatchesSha256(targetDll, embeddedHash));
 
-            if (File.Exists(targetDll))
+            if (managedDll)
             {
                 var attrs = File.GetAttributes(targetDll);
                 if ((attrs & FileAttributes.ReadOnly) != 0)
@@ -138,8 +180,12 @@ namespace AntiTokenSetup.Services
                 removedAny = true;
                 log?.Invoke($"   ✓ Removed {targetDll}");
             }
+            else if (File.Exists(targetDll))
+            {
+                log?.Invoke($"   ! Skipped {targetDll} (not managed by {ManagedById}).");
+            }
 
-            if (File.Exists(targetConfig))
+            if (managedConfig)
             {
                 var attrs = File.GetAttributes(targetConfig);
                 if ((attrs & FileAttributes.ReadOnly) != 0)
@@ -149,6 +195,10 @@ namespace AntiTokenSetup.Services
                 File.Delete(targetConfig);
                 removedAny = true;
                 log?.Invoke($"   ✓ Removed {targetConfig}");
+            }
+            else if (File.Exists(targetConfig))
+            {
+                log?.Invoke($"   ! Skipped {targetConfig} (not managed by {ManagedById}).");
             }
 
             return removedAny;

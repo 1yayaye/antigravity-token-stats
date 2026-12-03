@@ -6,7 +6,8 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { getDevBundlePathFile } = require('./paths.cjs');
+const { getDevBundlePathFile, readPreferences, updateUiPreference } = require('./paths.cjs');
+const debugWarn = (...args) => { if (process.env.ANTITOKEN_DEBUG) console.warn(...args); };
 
 let electron;
 try {
@@ -45,7 +46,7 @@ try {
 
   aggregate = loadModuleRelative([...devCandidates, './aggregate-stats.cjs', '../../../scripts/aggregate-stats.cjs']);
 } catch (e) {
-  console.warn('[TokenStats Loader] aggregate-stats.cjs unavailable, stats aggregation disabled:', e.message);
+  debugWarn('[TokenStats Loader] aggregate-stats.cjs unavailable, stats aggregation disabled:', e.message);
 }
 const computeStats = aggregate?.computeStats ?? null;
 const readSingleSession = aggregate?.readSingleSession ?? null;
@@ -65,6 +66,7 @@ const FULL_SCAN_MIN_GAP_MS = 2000;
 const pendingSessionIds = new Set();
 let sessionTimer = null;
 const hookedWindows = new WeakSet();
+const VALID_STATUS_BAR_MODES = new Set(['detailed', 'standard', 'compact']);
 // Keep on-demand historical sessions across full-scan broadcasts so viewing a >24h
 // idle conversation does not flicker to zero whenever computeStats trims sessions.
 const pinnedSessionIds = new Set();
@@ -221,7 +223,7 @@ async function injectStatsIntoWindow(target) {
       try {
         lastStats = computeStats(true);
       } catch (e) {
-        console.error('[TokenStats Loader] Initial computeStats error:', e);
+        debugWarn('[TokenStats Loader] Initial computeStats error:', e);
       }
     }
 
@@ -229,6 +231,11 @@ async function injectStatsIntoWindow(target) {
     try {
       injectedFeatures = require('./contract.json').features || {};
     } catch (e) {}
+
+    const rawPrefs = typeof readPreferences === 'function' ? readPreferences() : {};
+    const uiPrefs = rawPrefs && rawPrefs.ui && typeof rawPrefs.ui === 'object' && !Array.isArray(rawPrefs.ui)
+      ? rawPrefs.ui
+      : {};
 
     const statsPayload = (lastStats && lastStats.kpis) ? JSON.stringify(lastStats) : 'null';
     const setupScript = `
@@ -238,6 +245,7 @@ async function injectStatsIntoWindow(target) {
           window.${contract.WINDOW_STATS} = stats;
         }
         window.${contract.WINDOW_STATS_FEATURES} = ${JSON.stringify(injectedFeatures)};
+        window.${contract.WINDOW_PREFS} = ${JSON.stringify(uiPrefs)};
         window.${contract.WINDOW_REQUEST_SYNC} = (sessionId) => {
           if (window.${contract.WINDOW_SYNC_BRIDGE} && typeof window.${contract.WINDOW_SYNC_BRIDGE}.requestSync === 'function') {
             window.${contract.WINDOW_SYNC_BRIDGE}.requestSync(sessionId).catch(() => {});
@@ -266,7 +274,7 @@ async function injectStatsIntoWindow(target) {
       const { version } = require('./contract.json');
       require('./update-checker.cjs').startUpdateChecks(electron, version);
     } catch (error) {
-      console.warn('[TokenStats Update] Could not start update checks:', error.message);
+      debugWarn('[TokenStats Update] Could not start update checks:', error.message);
     }
   } catch (err) {
     // Window may have navigated, reloaded, or closed
@@ -286,6 +294,24 @@ function hookWindow(target) {
 
     if (isAntigravityMainWindow(wc) && typeof wc.isLoading === 'function' && !wc.isLoading()) {
       injectStatsIntoWindow(wc);
+    }
+  }
+}
+
+function broadcastUiPrefs(uiPrefs) {
+  const safePrefs = uiPrefs && typeof uiPrefs === 'object' && !Array.isArray(uiPrefs) ? uiPrefs : {};
+  const script = `
+    (() => {
+      window.${contract.WINDOW_PREFS} = ${JSON.stringify(safePrefs)};
+      window.dispatchEvent(new CustomEvent('${contract.EVENT_PREFS_UPDATED}', { detail: window.${contract.WINDOW_PREFS} }));
+      return true;
+    })()
+  `;
+  for (const wc of getAllCandidateWebContents()) {
+    if (isAntigravityMainWindow(wc)) {
+      try {
+        wc.executeJavaScript(script).catch(() => {});
+      } catch (e) {}
     }
   }
 }
@@ -421,7 +447,7 @@ function flush(trigger = 'scheduled') {
       }
     }
   } catch (err) {
-    console.error('[TokenStats Loader] computeStats error:', err);
+    debugWarn('[TokenStats Loader] computeStats error:', err);
   } finally {
     pushInFlight = false;
     if (pendingAfterFlight || pendingReason) {
@@ -454,7 +480,7 @@ function setupWatchers() {
       });
       watchers.push(convWatcher);
     } catch (e) {
-      console.warn('[TokenStats Loader] Failed to watch conversations dir:', e.message);
+      debugWarn('[TokenStats Loader] Failed to watch conversations dir:', e.message);
     }
   }
 
@@ -498,6 +524,19 @@ function init() {
         return { success: false };
       }
 
+      if (payload && typeof payload === 'object' && payload.action === 'set-ui-pref') {
+        if (payload.key === 'statusBarDisplayMode' && VALID_STATUS_BAR_MODES.has(payload.value)) {
+          try {
+            const ui = updateUiPreference('statusBarDisplayMode', payload.value);
+            broadcastUiPrefs(ui);
+            return { success: true, ui };
+          } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+          }
+        }
+        return { success: false, error: 'Invalid UI preference' };
+      }
+
       const sessionId = payload?.sessionId || (typeof payload === 'string' ? payload : null);
       // Session-scoped requests keep their promise: one DB read, no full rescan. Only the
       // dashboard (no sessionId) needs the whole aggregate refreshed.
@@ -514,7 +553,7 @@ function init() {
       return { success: true };
     });
   } catch (e) {
-    console.warn('[TokenStats Loader] ipcMain.handle error:', e);
+    debugWarn('[TokenStats Loader] ipcMain.handle error:', e);
   }
 
   app.on('web-contents-created', (_event, contents) => {
@@ -545,6 +584,7 @@ module.exports = {
   init,
   isAntigravityMainWindow,
   schedulePush,
+  broadcastUiPrefs,
   broadcastStats,
   broadcastSessionUpdate,
   pushSessionUpdate,

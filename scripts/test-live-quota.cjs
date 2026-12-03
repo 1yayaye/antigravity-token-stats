@@ -18,7 +18,6 @@ const response = {
   groups: [
     { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-weekly', remainingFraction: 0.7, resetTime: '2026-11-20T00:00:00Z' }] },
     { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-weekly', remainingFraction: 0.8, resetTime: '2026-11-20T00:00:00Z' }] },
-    { displayName: 'Gemini 4 Argon', buckets: [{ bucketId: 'gemini-argon-wtu-weekly', remainingFraction: 0.9, resetTime: '2026-11-20T00:00:00Z' }] },
   ],
 };
 const nextTurn = () => new Promise(setImmediate);
@@ -115,19 +114,18 @@ test('concurrent quota reads share one RPC, including forced reads', async env =
   assert.equal(env.calls, 1);
   assert.ok(values[0]?.weeklyGemini);
   assert.ok(values[0]?.weeklyClaude);
-  assert.ok(values[0]?.weeklyArgon);
   assert.strictEqual(values[0], values[1]);
   assert.strictEqual(values[1], values[2]);
 });
 
 test('TTL expires and manual refresh bypasses cached quota', async env => {
   await env.fetchLiveQuota();
-  env.advance(29_000);
+  env.advance(179_000);
   await env.fetchLiveQuota();
   assert.equal(env.calls, 1);
   await env.fetchLiveQuota(true);
   assert.equal(env.calls, 2);
-  env.advance(30_001);
+  env.advance(180_001);
   await env.fetchLiveQuota();
   assert.equal(env.calls, 3);
 });
@@ -147,7 +145,7 @@ test('failed automatic reads are throttled without preventing later retries', as
   env.advance(1000);
   assert.equal(await env.fetchLiveQuota(), null);
   assert.equal(env.calls, 1);
-  env.advance(30_001);
+  env.advance(180_001);
   env.fail(false);
   assert.ok((await env.fetchLiveQuota())?.weeklyGemini);
   assert.equal(env.calls, 2);
@@ -167,7 +165,7 @@ test('disposing host quota updates removes refresh listeners', async env => {
   await nextTurn();
   stop();
   window.dispatchEvent(new CustomEvent(contract.EVENT_REQUEST_SYNC));
-  env.advance(30_001);
+  env.advance(180_001);
   window.dispatchEvent(new CustomEvent(contract.EVENT_STATS_UPDATED));
   await nextTurn();
   assert.equal(env.calls, 1);
@@ -219,6 +217,17 @@ test('desktop fetchLiveQuota falls back to cloudCodeService.loadCodeAssist and s
   } finally {
     custom.dispose();
   }
+});
+
+test('parseQuotaSummaryResponse parses top-level buckets without groups', async () => {
+  const { parseQuotaSummaryResponse } = require('../src/services/pricing-service.ts');
+  const topLevelOnly = parseQuotaSummaryResponse({
+    buckets: [
+      { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.75, resetTime: '2026-11-20T00:00:00Z' },
+    ],
+  });
+  assert.equal(topLevelOnly?.weeklyGemini?.remainingFraction, 0.75);
+  assert.equal(parseQuotaSummaryResponse({}), null);
 });
 
 (async () => {

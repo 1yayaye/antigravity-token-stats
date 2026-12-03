@@ -27,7 +27,7 @@ export interface DailyStatEntry {
 export interface CostTimelineEntry {
   ts: number;
   costUsd: number;
-  pool: 'gemini' | 'claude' | 'argon';
+  pool: 'gemini' | 'claude';
 }
 
 export interface TokenBreakdown {
@@ -48,6 +48,8 @@ export interface TokenBreakdown {
 }
 
 export interface SessionSummary {
+  /** Normalized conversation title from host conversation_summaries when available. */
+  title?: string;
   /** Host run state (conversation_summaries.status); absent when the summaries DB is unavailable. */
   isRunning?: boolean;
   /** Model calls completed since the last user input step, with their exact token sum. */
@@ -172,6 +174,7 @@ declare global {
   interface Window {
     __ANTIGRAVITY_ZH_PACK__?: ZhLanguagePack;
     __ANTIGRAVITY_STATS_FEATURES__?: Record<string, boolean>;
+    __ANTIGRAVITY_PREFS__?: { statusBarDisplayMode?: 'detailed' | 'standard' | 'compact' };
     __ANTIGRAVITY_STATS__?: AggregatedStats;
     __ANTIGRAVITY_STATS_ROOT__?: import('react-dom/client').Root | null;
     __ANTIGRAVITY_STATUSBAR_ROOT__?: import('react-dom/client').Root | null;
@@ -180,7 +183,7 @@ declare global {
     __ANTIGRAVITY_OBSERVER__?: MutationObserver | null;
     __ANTIGRAVITY_REQUEST_SYNC__?: (sessionId?: string | null) => void;
     __ANTIGRAVITY_SYNC_BRIDGE__?: {
-      requestSync: (payload?: { sessionId?: string | null } | string) => Promise<any>;
+      requestSync: (payload?: { sessionId?: string | null; action?: string; key?: string; value?: unknown } | string) => Promise<any>;
     };
     __ANTIGRAVITY_CDP_SYNC__?: (rawPayload: string) => void;
     __ANTIGRAVITY_STATS_LISTENER__?: {

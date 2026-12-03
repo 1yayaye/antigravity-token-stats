@@ -163,7 +163,7 @@ assert(nullMonthlyHtml.includes('id="ringWeekCap">~</span>'), 'Weekly cap must r
 assert(nullMonthlyHtml.includes('id="ringMonthCap">~</span>'), 'Monthly cap must render "~" when reset time is invalid');
 console.log('PASS: Null monthly cost displays dash ("—") instead of false 0% or "— ROI"');
 
-// 5. Test: Multi-pool rendering (Gemini + Claude & GPT + Gemini 4 Argon)
+// 5. Test: Two-pool rendering (Gemini + Claude & GPT)
 const multiPoolStats = {
   ...EMPTY_STATS,
   kpis: { lifetimeTokens: '15M', lifetimeTokensRaw: 15000000 },
@@ -172,7 +172,6 @@ const multiPoolStats = {
     costTimeline: [
       { ts: cycleStart + 3600000, costUsd: 15.00, pool: 'gemini' },
       { ts: cycleStart + 7200000, costUsd: 12.00, pool: 'claude' },
-      { ts: cycleStart + 10800000, costUsd: 5.00, pool: 'argon' },
     ],
   },
 };
@@ -192,35 +191,25 @@ const multiPoolLiveQuota = {
     usedFraction: 0.30,
     resetTime: cycleReset,
   },
-  weeklyArgon: {
-    displayName: 'Gemini 4 Argon Weekly Limit',
-    bucketId: 'gemini-argon-wtu-weekly',
-    remainingFraction: 0.80,
-    usedFraction: 0.20,
-    resetTime: cycleReset,
-  },
 };
 const multiHtml = renderCard(multiPoolStats, multiPoolLiveQuota);
 assert(multiHtml.includes('Gemini 系列'), 'Must render Gemini weekly ring title');
 assert(multiHtml.includes('Claude &amp; GPT'), 'Must render Claude & GPT weekly ring title');
-assert(multiHtml.includes('Gemini 4 Argon'), 'Must render Gemini 4 Argon weekly ring title');
 assert(multiHtml.includes('25%'), 'Must render Gemini 25% used');
 assert(multiHtml.includes('30%'), 'Must render Claude & GPT 30% used');
-assert(multiHtml.includes('20%'), 'Must render Argon 20% used');
+assert(multiHtml.includes('id="ringWeekUsed">$15.00</strong>'), 'Must render Gemini weekly cost');
 assert(multiHtml.includes('id="ringClaudeWeekUsed">$12.00</strong>'), 'Must render Claude weekly cost');
-assert(multiHtml.includes('id="ringArgonWeekUsed">$5.00</strong>'), 'Must render Argon weekly cost');
-assert(multiHtml.includes('id="ringMonthCap">~$500.00</span>'), 'Must render combined 4-week monthly cap');
-console.log('PASS: Multi-pool usage renders Gemini, Claude & GPT, Argon weekly rings alongside 4-week capacity');
+assert(multiHtml.includes('id="ringMonthCap">~$400.00</span>'), 'Must render combined 4-week monthly cap');
+console.log('PASS: Multi-pool usage renders Gemini and Claude & GPT weekly rings alongside 4-week capacity');
 
-// 6. Test: Ultra 5x merges Argon into Gemini and does NOT render a separate Argon ring
+// 6. Test: Ultra 5x renders the same two pools with updated ROI
 const ultraHtml = renderCard(multiPoolStats, multiPoolLiveQuota, 'ultra_5x');
 assert(ultraHtml.includes('Gemini 系列'), 'Ultra must render Gemini weekly ring');
 assert(ultraHtml.includes('Claude &amp; GPT'), 'Ultra must render Claude & GPT weekly ring');
-assert(!ultraHtml.includes('Gemini 4 Argon'), 'Ultra must NOT render separate Gemini 4 Argon weekly ring');
-assert(!ultraHtml.includes('id="ringArgonWeekUsed"'), 'Ultra must NOT render ringArgonWeekUsed');
-assert(ultraHtml.includes('id="ringWeekUsed">$20.00</strong>'), 'Ultra Gemini ring must include merged Argon cost ($15 + $5)');
+assert(ultraHtml.includes('id="ringWeekUsed">$15.00</strong>'), 'Ultra must render Gemini weekly cost');
 assert(ultraHtml.includes('id="ringClaudeWeekUsed">$12.00</strong>'), 'Ultra must render Claude weekly cost');
-console.log('PASS: Ultra tier merges Argon costs into Gemini and hides separate Argon ring');
+assert(ultraHtml.includes('1.1x ROI'), 'Ultra 5x ROI must reflect $99.99 plan fee');
+console.log('PASS: Ultra tier renders Gemini and Claude & GPT weekly rings with updated ROI');
 
 // 7. Test: Auto-detected Ultra account tier switches automatically even when savedTier was 'pro'
 const autoDetectedUltraQuota = {
@@ -235,7 +224,7 @@ const autoDetectedUltraQuota = {
 };
 const autoUltraHtml = renderCard(multiPoolStats, autoDetectedUltraQuota, 'pro');
 assert(autoUltraHtml.includes('id="quota-tier-auto-badge"'), 'Auto-detected tier must render auto badge');
-assert(!autoUltraHtml.includes('id="ringArgonWeekUsed"'), 'Auto-detected Ultra must switch to Ultra and merge Argon');
+assert(autoUltraHtml.includes('1.1x ROI'), 'Auto-detected Ultra must switch to Ultra 5x fee');
 assert(!autoUltraHtml.includes('重置'), 'Auto-badge must not introduce forbidden "重置" text');
 console.log('PASS: Auto-detected account tier switches immediately and renders auto badge');
 
@@ -255,7 +244,7 @@ assert(claudeUnusedHtml.includes('Claude &amp; GPT'), 'Unused Claude & GPT ring 
 assert(claudeUnusedHtml.includes('id="ringClaudeWeekUsed">$0.00</strong>'), 'Unused Claude & GPT must render $0.00 used');
 assert(claudeUnusedHtml.includes('id="ringClaudeWeekCap">~</span>'), 'Unused Claude & GPT must render "~" instead of default cap');
 assert(!claudeUnusedHtml.includes('$40.00'), 'Unused Claude & GPT must NOT render hardcoded $40.00 cap');
-assert(claudeUnusedHtml.includes('id="ringMonthCap">~$340.00</span>'), '4-week cap must sum only active Gemini ($240) + Argon ($100) caps');
+assert(claudeUnusedHtml.includes('id="ringMonthCap">~$240.00</span>'), '4-week cap must sum only active Gemini ($240) cap');
 console.log('PASS: Unused pool renders "$0.00 / ~" without hypothetical cap and is excluded from monthly cap sum');
 
 // 9. Test: English rendering pulls every ring title from the dictionary (no hardcoded zh fallback)

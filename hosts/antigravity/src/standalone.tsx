@@ -66,8 +66,8 @@ export function mountStats(container: HTMLElement) {
         </LanguageProvider>
       </React.StrictMode>
     );
-  } catch (err) {
-    console.error('[TokenStats] Mount error:', err);
+  } catch {
+    // Silent fallback to avoid polluting host diagnostic logs
   } finally {
     isMounting = false;
   }
@@ -77,8 +77,8 @@ export function unmountStats() {
   if (window.__ANTIGRAVITY_STATS_ROOT__) {
     try {
       window.__ANTIGRAVITY_STATS_ROOT__.unmount();
-    } catch (e) {
-      console.warn('[TokenStats] Error unmounting root:', e);
+    } catch {
+      // Ignore unmount races during host teardown
     }
     window.__ANTIGRAVITY_STATS_ROOT__ = null;
   }
@@ -242,7 +242,7 @@ function probeHostPillStyle(container?: HTMLElement | null): StatusBarHostStyle 
   return probe;
 }
 
-const COMPOSER_MODEL_RE = /(?:^|[^a-z0-9])(gemini|claude|gpt|argon|carbon|hydrogen|neon|orchestrator)(?:[^a-z0-9]|$)/i;
+const COMPOSER_MODEL_RE = /(?:^|[^a-z0-9])(gemini|claude|gpt|carbon|hydrogen|neon|orchestrator)(?:[^a-z0-9]|$)/i;
 
 // Reads the currently selected model pill in the composer footer so new conversations
 // and mid-session model switches update the context window limit before the first turn.
@@ -394,8 +394,8 @@ export function unmountStatusBar(targetContainer?: HTMLElement) {
     if (entry) {
       try {
         entry.root.unmount();
-      } catch (e) {
-        console.warn('[TokenStats] Error unmounting status bar root:', e);
+      } catch {
+        // Ignore unmount races during host teardown
       }
       statusbarRoots.delete(targetContainer);
       if (window.__ANTIGRAVITY_STATUSBAR_CONTAINER__ === targetContainer) {
@@ -413,8 +413,8 @@ export function unmountStatusBar(targetContainer?: HTMLElement) {
   for (const entry of statusbarRoots.values()) {
     try {
       entry.root.unmount();
-    } catch (e) {
-      console.warn('[TokenStats] Error unmounting status bar root:', e);
+    } catch {
+      // Ignore unmount races during host teardown
     }
     unmountedRoots.add(entry.root);
   }
@@ -423,8 +423,8 @@ export function unmountStatusBar(targetContainer?: HTMLElement) {
   if (window.__ANTIGRAVITY_STATUSBAR_ROOT__ && !unmountedRoots.has(window.__ANTIGRAVITY_STATUSBAR_ROOT__)) {
     try {
       window.__ANTIGRAVITY_STATUSBAR_ROOT__.unmount();
-    } catch (e) {
-      console.warn('[TokenStats] Error unmounting status bar root:', e);
+    } catch {
+      // Ignore unmount races during host teardown
     }
   }
   window.__ANTIGRAVITY_STATUSBAR_ROOT__ = null;
@@ -529,7 +529,6 @@ export function initAntigravitySettingsInjector() {
 
         // DOM stability verification
         if (!parent.contains(modelsBtn)) {
-          console.warn('[TokenStats] DOM structure changed during injection scan, deferring...');
           return;
         }
 
@@ -547,7 +546,6 @@ export function initAntigravitySettingsInjector() {
 
         // Final verification before insertion (prevent async React re-renders)
         if (!parent.contains(modelsBtn) || modal.querySelector('#antigravity-stats-nav-btn')) {
-          console.warn('[TokenStats] DOM changed before button insertion, skipping this cycle');
           return;
         }
 
@@ -696,6 +694,7 @@ export function initAntigravitySettingsInjector() {
         );
 
     for (const turboBtn of turboButtons) {
+      if (turboBtn.closest?.('[data-testid="aux-pane-floating-composer"]')) continue;
       if (turboBtn && turboBtn.parentElement) {
         const parent = turboBtn.parentElement;
         if (parent.contains(turboBtn)) {

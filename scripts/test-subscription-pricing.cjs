@@ -82,11 +82,13 @@ assert.equal(calculateTokensCost(1000000, 9000000, 500000, 'gemini-3_6_flash-exp
 assert.equal(resolveOfficialModelId('GEMINI-3-8-FLASH-TIERED'), 'gemini-3.8-flash');
 assert.equal(resolveOfficialModelId('gemini-3.8-flash-r'), 'gemini-3.8-flash');
 
-// Gemini 4 Carbon: $2.00 / $0.10 / $10.00 (pool: gemini)
-assert.equal(computeGenerationCostUsd('gemini-4-carbon', 1000000, 1000000, 1000000), 2.00 + 0.10 + 10.00);
+// Gemini 4 Carbon & Carbon-backed Orchestrator: $4.00 / $0.20 / $20.00 (pool: gemini)
+assert.equal(computeGenerationCostUsd('gemini-4-carbon', 1000000, 1000000, 1000000), 4.00 + 0.20 + 20.00);
+assert.equal(computeGenerationCostUsd('gemini-pro-orchestrator-g1-pro', 1000000, 1000000, 1000000), 4.00 + 0.20 + 20.00);
 assert.equal(resolveOfficialModelId('gemini-4-carbon-customtools'), 'gemini-4-carbon');
 assert.equal(resolveOfficialModelId('orchestrator-carbon'), 'gemini-4-carbon');
 assert.equal(classifyQuotaPool('gemini-4-carbon'), 'gemini');
+assert.equal(classifyQuotaPool('gemini-pro-orchestrator-g1-pro'), 'gemini');
 
 // Gemini 4 Neon & Neon-backed Orchestrator: $3.00 / $0.15 / $15.00 (pool: gemini)
 for (const neonVariant of ['gemini-4-neon', 'gemini-4-neon-high', 'orchestrator-neon', 'Orchestrator Gemini 4 Neon High']) {
@@ -95,12 +97,9 @@ for (const neonVariant of ['gemini-4-neon', 'gemini-4-neon-high', 'orchestrator-
   assert.equal(computeGenerationCostUsd(neonVariant, 1000000, 1000000, 1000000), 3.00 + 0.15 + 15.00);
 }
 
-// Gemini 4 Argon & Orchestrator: $2.00 / $0.10 / $10.00 (base pool: argon)
-assert.equal(computeGenerationCostUsd('gemini-4-argon-high', 1000000, 1000000, 1000000), 2.00 + 0.10 + 10.00);
-assert.equal(computeGenerationCostUsd('gemini-pro-orchestrator-g1-pro', 1000000, 1000000, 1000000), 2.00 + 0.10 + 10.00);
-assert.equal(resolveOfficialModelId('orchestrator-argon'), 'gemini-4-argon');
-assert.equal(classifyQuotaPool('gemini-pro-orchestrator-g1-pro'), 'argon');
-assert.equal(classifyQuotaPool('gemini-4-argon-high'), 'argon');
+// Removed Gemini 4 Argon: no longer in official pricing table ($0)
+assert.equal(resolveOfficialModelId('gemini-4-argon-high'), null);
+assert.equal(computeGenerationCostUsd('gemini-4-argon-high', 1000000, 1000000, 1000000), 0);
 
 // Gemini 4 Hydrogen & Worker & gemini-4-(low|medium|high|xhigh): $1.50 / $0.075 / $7.50 (pool: gemini)
 assert.equal(computeGenerationCostUsd('gemini-4-hydrogen-high', 1000000, 1000000, 1000000), 1.50 + 0.075 + 7.50);
@@ -253,12 +252,12 @@ for (const seconds of [0, '0', 0n]) {
   assert.equal(epochReset.weeklyGemini.resetTime, '1970-01-01T00:00:00.000Z', 'Zero seconds is a valid timestamp');
 }
 
-const validDuplicates = ['gemini-weekly', '3p-weekly', 'gemini-argon-wtu-weekly'].map(bucketId => ({ bucketId, remainingFraction: 0.6 }));
+const validDuplicates = ['gemini-weekly', '3p-weekly'].map(bucketId => ({ bucketId, remainingFraction: 0.6 }));
 const duplicateSummary = parseQuotaSummaryResponse({
   groups: [{ buckets: validDuplicates }],
   buckets: validDuplicates.map(bucket => ({ ...bucket, remainingFraction: NaN })),
 });
-for (const pool of ['weeklyGemini', 'weeklyClaude', 'weeklyArgon']) {
+for (const pool of ['weeklyGemini', 'weeklyClaude']) {
   assert.equal(duplicateSummary[pool].remainingFraction, 0.6, 'A later invalid duplicate must preserve a valid reading');
 }
 console.log('PASS: quota parsing rejects untrustworthy fractions and reset dates without erasing valid duplicates');
@@ -326,10 +325,7 @@ assert.equal(oneofResponse.weeklyGemini.resetTime, new Date(1793448740 * 1000).t
 assert.equal(oneofResponse.weeklyClaude.bucketId, '3p-weekly', 'must extract Claude & GPT weekly bucket');
 assert.equal(oneofResponse.weeklyClaude.remainingFraction, 0.72);
 assert.equal(oneofResponse.weeklyClaude.usedFraction, 0.28);
-assert.equal(oneofResponse.weeklyArgon.bucketId, 'gemini-argon-wtu-weekly', 'must extract Gemini 4 Argon weekly bucket without overwriting Gemini');
-assert.equal(oneofResponse.weeklyArgon.remainingFraction, 0.9786671);
-assert.equal(oneofResponse.weeklyArgon.usedFraction, 0.0213);
-assert.equal(oneofResponse.weeklyArgon.resetTime, new Date(1793448600 * 1000).toISOString());
+assert.equal(oneofResponse.weeklyArgon, undefined, 'stale Argon buckets must be ignored without overwriting Gemini');
 
 // Deployment variants put buckets directly on the response top level.
 const topLevelBuckets = parseQuotaSummaryResponse({
@@ -348,9 +344,9 @@ const claudeFirst = parseQuotaSummaryResponse({
     { bucketId: 'gemini-weekly', displayName: 'Weekly Limit', remainingFraction: 0.6 },
   ] }],
 });
-assert.equal(claudeFirst.weeklyGemini.bucketId, 'gemini-weekly', 'Gemini bucket must be classified separately from Claude and Argon regardless of order');
+assert.equal(claudeFirst.weeklyGemini.bucketId, 'gemini-weekly', 'Gemini bucket must be classified separately from Claude and ignore stale Argon regardless of order');
 assert.equal(claudeFirst.weeklyClaude.bucketId, '3p-weekly');
-assert.equal(claudeFirst.weeklyArgon.bucketId, 'gemini-argon-wtu-weekly');
+assert.equal(claudeFirst.weeklyArgon, undefined);
 const claudeOnly = parseQuotaSummaryResponse({
   groups: [{ buckets: [{ bucketId: '3p-weekly', displayName: 'Weekly Limit', remainingFraction: 0.7 }] }],
 });
@@ -360,7 +356,7 @@ assert.equal(claudeOnly.weeklyClaude.remainingFraction, 0.7);
 assert.equal(parseQuotaSummaryResponse(null), null);
 assert.equal(parseQuotaSummaryResponse({}), null);
 assert.equal(parseQuotaSummaryResponse({ groups: [] }), null);
-console.log('PASS: parseQuotaSummaryResponse parses Gemini, Claude/GPT, and Argon weekly buckets cleanly');
+console.log('PASS: parseQuotaSummaryResponse parses Gemini and Claude/GPT weekly buckets cleanly');
 
 console.log('--- Testing i18n Translations Completeness ---');
 const content = fs.readFileSync('src/i18n/translations.ts', 'utf8');
@@ -428,7 +424,7 @@ const quotaJustReset = {
   },
 };
 
-const m1 = computeQuotaCycleMetrics(statsJustReset, quotaJustReset, 'pro', testNowMs);
+const m1 = computeQuotaCycleMetrics(statsJustReset, quotaJustReset, testNowMs);
 assert.equal(m1.weeklyCostUsd, 1.92, 'Must exclude pre-reset same-day cost ($37.34) and only include post-reset cost ($1.92)');
 assert.equal(m1.totalWeeklyCapUsd, 60, 'Without 5% threshold, even 3.2% used back-calculates weekly cap ($1.92 / 0.032 = $60)');
 assert.equal(m1.totalMonthlyCapUsd, 240, 'Monthly capacity must be 4x weekly capacity ($60 * 4 = $240)');
@@ -447,7 +443,7 @@ const quotaZeroUsage = {
     resetTime: cycleResetIso,
   },
 };
-const mZero = computeQuotaCycleMetrics(statsJustReset, quotaZeroUsage, 'pro', testNowMs);
+const mZero = computeQuotaCycleMetrics(statsJustReset, quotaZeroUsage, testNowMs);
 assert.equal(mZero.weeklyCostUsd, 0);
 assert.equal(mZero.totalWeeklyCapUsd, null, '0% usage must not fabricate a default weekly cap');
 assert.equal(mZero.totalMonthlyCapUsd, null, '0% usage must not fabricate a default monthly cap');
@@ -473,7 +469,7 @@ const quota25Pct = {
     resetTime: cycleResetIso,
   },
 };
-const m2 = computeQuotaCycleMetrics(statsSingleWeek, quota25Pct, 'pro', testNowMs);
+const m2 = computeQuotaCycleMetrics(statsSingleWeek, quota25Pct, testNowMs);
 assert.equal(m2.weeklyCostUsd, 15.00);
 assert.equal(m2.totalWeeklyCapUsd, 60.00, 'At 25% used ($15), back-calculated 100% weekly cap is $15 / 0.25 = $60');
 assert.equal(m2.totalMonthlyCapUsd, 240.00, 'Monthly capacity is 4x weekly capacity ($240)');
@@ -495,7 +491,7 @@ const statsFull4Weeks = {
     costTimelineCoverageStartMs: cycleStartMs - 4 * weekMs,
   },
 };
-const m3 = computeQuotaCycleMetrics(statsFull4Weeks, quota25Pct, 'pro', testNowMs);
+const m3 = computeQuotaCycleMetrics(statsFull4Weeks, quota25Pct, testNowMs);
 assert.equal(m3.weeklyCostUsd, 10.00);
 assert.equal(m3.monthlyCostUsd, 70.00, 'A covered zero-use week counts as $0, and Claude cost is excluded');
 assert.equal(m3.isMonthlyExtrapolated, false);
@@ -511,7 +507,7 @@ const statsPartialHistory = {
     costTimelineCoverageStartMs: cycleStartMs - 2 * weekMs,
   },
 };
-const partialEstimate = computeQuotaCycleMetrics(statsPartialHistory, quota25Pct, 'pro', testNowMs);
+const partialEstimate = computeQuotaCycleMetrics(statsPartialHistory, quota25Pct, testNowMs);
 assert.equal(partialEstimate.monthlyCostUsd, 40.00, 'Missing week uses the average of covered full weeks, including the zero-use week');
 assert.equal(partialEstimate.isMonthlyExtrapolated, true);
 
@@ -523,7 +519,7 @@ for (const resetTime of [null, 'invalid', new Date(testNowMs).toISOString()]) {
   const unavailable = computeQuotaCycleMetrics(statsFull4Weeks, {
     ...quotaWithoutReset,
     weeklyGemini: { ...quotaWithoutReset.weeklyGemini, resetTime },
-  }, 'pro', testNowMs);
+  }, testNowMs);
   assert.equal(unavailable.weeklyCostUsd, null, `Weekly cost must be unavailable for reset time ${resetTime}`);
   assert.equal(unavailable.monthlyCostUsd, null, `Monthly cost must be unavailable for reset time ${resetTime}`);
   assert.equal(unavailable.totalWeeklyCapUsd, null, `Weekly cap must be null for reset time ${resetTime}`);
@@ -532,13 +528,13 @@ for (const resetTime of [null, 'invalid', new Date(testNowMs).toISOString()]) {
 const expiredReset = computeQuotaCycleMetrics(statsFull4Weeks, {
   ...quotaWithoutReset,
   weeklyGemini: { ...quotaWithoutReset.weeklyGemini, resetTime: new Date(testNowMs - 1).toISOString() },
-}, 'pro', testNowMs);
+}, testNowMs);
 assert.equal(expiredReset.weeklyCostUsd, null, 'Expired reset times must not fabricate a new cycle');
 assert.equal(expiredReset.monthlyCostUsd, null);
 assert.equal(expiredReset.totalWeeklyCapUsd, null);
 assert.equal(expiredReset.totalMonthlyCapUsd, null);
 
-// Scenario 4: Multi-pool weekly & monthly quota calculation (Gemini + Claude & GPT + Argon)
+// Scenario 4: Multi-pool weekly & monthly quota calculation (Gemini + Claude & GPT)
 const multiPoolStats = {
   ...statsJustReset,
   activity: {
@@ -546,7 +542,6 @@ const multiPoolStats = {
     costTimeline: [
       { ts: cycleStartMs + 3600 * 1000, costUsd: 15.00, pool: 'gemini' },
       { ts: cycleStartMs + 2 * 3600 * 1000, costUsd: 12.00, pool: 'claude' },
-      { ts: cycleStartMs + 3 * 3600 * 1000, costUsd: 5.00, pool: 'argon' },
     ],
   },
 };
@@ -554,54 +549,25 @@ const multiPoolQuota = {
   capturedAt: new Date(testNowMs).toISOString(),
   weeklyGemini: { displayName: 'Weekly Limit Remaining', bucketId: 'gemini-weekly', remainingFraction: 0.75, usedFraction: 0.25, resetTime: cycleResetIso },
   weeklyClaude: { displayName: 'Weekly Limit Remaining', bucketId: '3p-weekly', remainingFraction: 0.70, usedFraction: 0.30, resetTime: cycleResetIso },
-  weeklyArgon: { displayName: 'Gemini 4 Argon Weekly Limit', bucketId: 'gemini-argon-wtu-weekly', remainingFraction: 0.80, usedFraction: 0.20, resetTime: cycleResetIso },
 };
-const multi = computeQuotaCycleMetrics(multiPoolStats, multiPoolQuota, 'pro', testNowMs);
+const multi = computeQuotaCycleMetrics(multiPoolStats, multiPoolQuota, testNowMs);
 assert.equal(multi.pools.gemini.weeklyCostUsd, 15.00);
 assert.equal(multi.pools.gemini.totalWeeklyCapUsd, 60.00);
 assert.equal(multi.pools.claude.weeklyCostUsd, 12.00);
 assert.equal(multi.pools.claude.totalWeeklyCapUsd, 40.00);
-assert.equal(multi.pools.argon.weeklyCostUsd, 5.00);
-assert.equal(multi.pools.argon.totalWeeklyCapUsd, 25.00);
-assert.equal(multi.monthlyCostUsd, (15 + 12 + 5) * 4, 'Multi-pool 4-week cost sums all captured pools');
-assert.equal(multi.totalMonthlyCapUsd, (60 + 40 + 25) * 4, 'Multi-pool 4-week cap sums all captured pools');
+assert.equal(multi.monthlyCostUsd, (15 + 12) * 4, 'Multi-pool 4-week cost sums all captured pools');
+assert.equal(multi.totalMonthlyCapUsd, (60 + 40) * 4, 'Multi-pool 4-week cap sums all captured pools');
 
 // Scenario 4b: Unused pool (e.g. Claude & GPT at 0% / $0) has null cap and does not inflate totalMonthlyCapUsd
 const quotaClaudeUnused = {
   ...multiPoolQuota,
   weeklyClaude: { displayName: 'Weekly Limit Remaining', bucketId: '3p-weekly', remainingFraction: 1.0, usedFraction: 0, resetTime: cycleResetIso },
 };
-const multiClaudeUnused = computeQuotaCycleMetrics(multiPoolStats, quotaClaudeUnused, 'pro', testNowMs);
+const multiClaudeUnused = computeQuotaCycleMetrics(multiPoolStats, quotaClaudeUnused, testNowMs);
 assert.equal(multiClaudeUnused.pools.claude.weeklyCostUsd, 0);
 assert.equal(multiClaudeUnused.pools.claude.totalWeeklyCapUsd, null, 'Unused Claude pool must not get a default $40 cap');
 assert.equal(multiClaudeUnused.pools.claude.totalMonthlyCapUsd, null);
-assert.equal(multiClaudeUnused.totalMonthlyCapUsd, (60 + 25) * 4, '4-week cap must sum only pools with back-calculated caps');
-
-// Scenario 5: Free keeps Argon separate when weeklyArgon is present; absent weeklyArgon merges Argon into Gemini
-const freeMulti = computeQuotaCycleMetrics(multiPoolStats, multiPoolQuota, 'free', testNowMs);
-assert.equal(freeMulti.pools.gemini.weeklyCostUsd, 15.00);
-assert.equal(freeMulti.pools.argon.weeklyCostUsd, 5.00);
-assert.ok(freeMulti.pools.argon.bucket, 'Free tier preserves separate Argon pool when weeklyArgon exists');
-
-const quotaNoArgon = {
-  capturedAt: multiPoolQuota.capturedAt,
-  weeklyGemini: multiPoolQuota.weeklyGemini,
-  weeklyClaude: multiPoolQuota.weeklyClaude,
-};
-const proMerged = computeQuotaCycleMetrics(multiPoolStats, quotaNoArgon, 'pro', testNowMs);
-assert.equal(proMerged.pools.gemini.weeklyCostUsd, 20.00, 'Absent weeklyArgon must merge Argon cost into Gemini');
-assert.equal(proMerged.pools.argon.bucket, null);
-assert.equal(proMerged.pools.argon.weeklyCostUsd, null);
-
-// Scenario 6: Ultra 5x / 20x always merges Argon into Gemini and hides separate Argon pool
-for (const ultraTier of ['ultra_5x', 'ultra_20x']) {
-  const ultraWithArgonBucket = computeQuotaCycleMetrics(multiPoolStats, multiPoolQuota, ultraTier, testNowMs);
-  assert.equal(ultraWithArgonBucket.pools.gemini.weeklyCostUsd, 20.00, `${ultraTier} must merge Argon into Gemini even if weeklyArgon exists`);
-  assert.equal(ultraWithArgonBucket.pools.argon.bucket, null, `${ultraTier} must not expose a separate Argon bucket`);
-  assert.equal(ultraWithArgonBucket.pools.argon.weeklyCostUsd, null);
-  assert.equal(ultraWithArgonBucket.pools.argon.monthlyCostUsd, null);
-  assert.equal(ultraWithArgonBucket.monthlyCostUsd, (20 + 12) * 4, `${ultraTier} monthly cost must sum merged Gemini and Claude without double-counting Argon`);
-}
+assert.equal(multiClaudeUnused.totalMonthlyCapUsd, 60 * 4, '4-week cap must sum only pools with back-calculated caps');
 
 // Scenario 6b: Cycle-opening 1-minute bucket truncation & server completion skew
 {
@@ -613,7 +579,7 @@ for (const ultraTier of ['ultra_5x', 'ultra_20x']) {
       costTimeline: [
         { ts: Date.parse('2026-11-21T06:42:00Z'), costUsd: 9.00, pool: 'claude' },  // 3+ min prior -> excluded
         { ts: Date.parse('2026-11-21T06:45:00Z'), costUsd: 1.27, pool: 'claude' },  // same-minute floored vs 06:45:37Z start
-        { ts: Date.parse('2026-11-21T06:45:00Z'), costUsd: 0.50, pool: 'argon' },   // cross-minute skew vs 06:46:02Z start
+        { ts: Date.parse('2026-11-21T06:45:00Z'), costUsd: 0.50, pool: 'gemini' },  // cross-minute skew vs 06:46:02Z start
       ],
     },
   };
@@ -626,19 +592,19 @@ for (const ultraTier of ['ultra_5x', 'ultra_20x']) {
       usedFraction: 0.31,
       resetTime: '2026-11-28T06:45:37Z',
     },
-    weeklyArgon: {
-      displayName: 'Gemini 4 Argon Weekly Limit',
-      bucketId: 'gemini-argon-wtu-weekly',
+    weeklyGemini: {
+      displayName: 'Gemini Models',
+      bucketId: 'gemini-weekly',
       remainingFraction: 0.97,
       usedFraction: 0.03,
       resetTime: '2026-11-28T06:46:02Z',
     },
   };
-  const openMetrics = computeQuotaCycleMetrics(openStats, openQuota, 'pro', openNowMs);
+  const openMetrics = computeQuotaCycleMetrics(openStats, openQuota, openNowMs);
   assert.equal(openMetrics.pools.claude.weeklyCostUsd, 1.27, 'Cycle-opening floored Claude bucket must count toward current cycle');
   assert.equal(openMetrics.pools.claude.totalWeeklyCapUsd, 4.10, 'Claude weekly cap must back-calculate once cycle-opening turn counts');
-  assert.equal(openMetrics.pools.argon.weeklyCostUsd, 0.50, 'Cross-minute skew Argon bucket must count toward current cycle');
-  assert.equal(openMetrics.pools.argon.totalWeeklyCapUsd, 16.67);
+  assert.equal(openMetrics.pools.gemini.weeklyCostUsd, 0.50, 'Cross-minute skew Gemini bucket must count toward current cycle');
+  assert.equal(openMetrics.pools.gemini.totalWeeklyCapUsd, 16.67);
 }
 
 console.log('PASS: computeQuotaCycleMetrics accurately handles cycle reset boundaries, weekly cap back-calculation, and 4-week monthly rules');
@@ -690,9 +656,9 @@ console.log('PASS: computeQuotaCycleMetrics accurately handles cycle reset bound
     const entries = [
       // gemini-3.1-pro >200k (250k input -> $1.00) -> pool: gemini
       ['gemini-3.1-pro-preview', 250_000, 0, 0, baseSec],
-      // gemini-4-carbon (1M input -> $2.00) -> pool: gemini
+      // gemini-4-carbon (1M input -> $4.00) -> pool: gemini
       ['gemini-4-carbon', 1_000_000, 0, 0, baseSec + 120],
-      // gemini-4-argon (1M input -> $2.00) -> pool: argon
+      // removed gemini-4-argon ($0 -> omitted from costTimeline)
       ['gemini-4-argon-high', 1_000_000, 0, 0, baseSec + 240],
       // claude-opus-5-5 (1M input -> $4.00) -> pool: claude
       ['claude-opus-5.5', 1_000_000, 0, 0, baseSec + 360],
@@ -713,19 +679,13 @@ console.log('PASS: computeQuotaCycleMetrics accurately handles cycle reset bound
     });
     assert.equal(res.status, 0, `e2e computeStats failed: ${res.stderr}`);
     const e2eStats = JSON.parse(res.stdout.trim().split(/\r?\n/).at(-1));
-    assert.equal(e2eStats.sessions['e2e-pricing'].costUsd, 9, 'Session total must sum $1 + $2 + $2 + $4 + $0 = $9');
-    assert.equal(e2eStats.activity.costTimeline.length, 4, 'Zero-cost gpt-oss entry must not appear in costTimeline');
+    assert.equal(e2eStats.sessions['e2e-pricing'].costUsd, 9, 'Session total must sum $1 + $4 + $0 + $4 + $0 = $9');
+    assert.equal(e2eStats.activity.costTimeline.length, 3, 'Zero-cost argon and gpt-oss entries must not appear in costTimeline');
 
-    const e2ePro = computeQuotaCycleMetrics(e2eStats, multiPoolQuota, 'pro', testNowMs);
-    assert.equal(e2ePro.pools.gemini.weeklyCostUsd, 3.00, 'Pro Gemini pool sums 3.1 Pro ($1) + Carbon ($2)');
-    assert.equal(e2ePro.pools.argon.weeklyCostUsd, 2.00, 'Pro Argon pool tracks Argon ($2) separately');
-    assert.equal(e2ePro.pools.claude.weeklyCostUsd, 4.00, 'Pro Claude pool tracks Claude Opus 5.5 ($4)');
-
-    const e2eUltra = computeQuotaCycleMetrics(e2eStats, multiPoolQuota, 'ultra_5x', testNowMs);
-    assert.equal(e2eUltra.pools.gemini.weeklyCostUsd, 5.00, 'Ultra Gemini pool merges Argon ($2) into Gemini ($3)');
-    assert.equal(e2eUltra.pools.argon.bucket, null, 'Ultra hides separate Argon pool');
-    assert.equal(e2eUltra.pools.claude.weeklyCostUsd, 4.00, 'Ultra Claude pool keeps Claude ($4)');
-    console.log('PASS: End-to-end computeStats SQLite aggregation -> pool classification & Pro/Ultra merging verified');
+    const e2eMetrics = computeQuotaCycleMetrics(e2eStats, multiPoolQuota, testNowMs);
+    assert.equal(e2eMetrics.pools.gemini.weeklyCostUsd, 5.00, 'Gemini pool sums 3.1 Pro ($1) + Carbon ($4)');
+    assert.equal(e2eMetrics.pools.claude.weeklyCostUsd, 4.00, 'Claude pool tracks Claude Opus 5.5 ($4)');
+    console.log('PASS: End-to-end computeStats SQLite aggregation -> two-pool classification verified');
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
@@ -843,7 +803,7 @@ console.log('\n--- Testing Capped vs Total Monthly Cost Alignment ---');
     weeklyGemini: { displayName: 'Gemini', bucketId: 'gemini-weekly', remainingFraction: 0.5, usedFraction: 0.5, resetTime: resetIso },
     weeklyClaude: { displayName: 'Claude', bucketId: '3p-weekly', remainingFraction: 1.0, usedFraction: 0.0, resetTime: resetIso },
   };
-  const res = computeQuotaCycleMetrics(mixedHistoryStats, mixedQuota, 'pro', nowMs);
+  const res = computeQuotaCycleMetrics(mixedHistoryStats, mixedQuota, nowMs);
   assert.equal(res.pools.gemini.totalMonthlyCapUsd, 240);
   assert.equal(res.pools.claude.totalMonthlyCapUsd, null);
   assert.equal(res.totalMonthlyCapUsd, 240);

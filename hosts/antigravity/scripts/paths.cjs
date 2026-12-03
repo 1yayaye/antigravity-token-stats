@@ -115,6 +115,51 @@ function getDevBundlePathFile() {
   return path.join(getStateDir(), 'dev-bundle.path');
 }
 
+function getPreferencesPath(overridePath) {
+  if (overridePath) return overridePath;
+  if (process.env.ANTIGRAVITY_PREFS_PATH) return process.env.ANTIGRAVITY_PREFS_PATH;
+  return path.join(getStateDir(), 'preferences.json');
+}
+
+function readPreferences(prefsPath = getPreferencesPath()) {
+  try {
+    if (!fs.existsSync(prefsPath)) return {};
+    const raw = fs.readFileSync(prefsPath, 'utf8').trim();
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function updateUiPreference(key, value, prefsPath = getPreferencesPath()) {
+  const existing = readPreferences(prefsPath);
+  const prevUi = existing.ui && typeof existing.ui === 'object' && !Array.isArray(existing.ui)
+    ? existing.ui
+    : {};
+  const nextUi = { ...prevUi, [key]: value };
+  const next = { ...existing, ui: nextUi };
+
+  const dir = path.dirname(prefsPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tempTarget = `${prefsPath}.tmp.${process.pid}.${Date.now()}`;
+  const serialized = JSON.stringify(next, null, 2) + '\n';
+  try {
+    fs.writeFileSync(tempTarget, serialized, 'utf8');
+    try {
+      fs.renameSync(tempTarget, prefsPath);
+    } catch {
+      fs.copyFileSync(tempTarget, prefsPath);
+    }
+  } finally {
+    if (fs.existsSync(tempTarget)) {
+      try { fs.rmSync(tempTarget, { force: true }); } catch {}
+    }
+  }
+  return nextUi;
+}
+
 // Reads the live CDP port of the running Antigravity instance. Honors
 // ANTIGRAVITY_DEVTOOLS_PORT / ANTIGRAVITY_DEVTOOLS_PATH overrides.
 function findDevToolsPort() {
@@ -202,6 +247,9 @@ module.exports = {
   isAntigravityRunning,
   getStateDir,
   getDevBundlePathFile,
+  getPreferencesPath,
+  readPreferences,
+  updateUiPreference,
   findDevToolsPort,
   getProxyDllPath,
   getProxyConfigPath,

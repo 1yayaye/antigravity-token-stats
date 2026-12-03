@@ -425,8 +425,6 @@ namespace AntiTokenSetup.Services
                         ? "   Refreshing factory backup from validated app.asar..."
                         : "   Saving factory backup: app.asar.backup...");
 
-                    SafeAtomicCopy(asarPath, backupPath);
-
                     string sourceUnpacked = asarPath + ".unpacked";
                     string backupUnpacked = backupPath + ".unpacked";
                     if (Directory.Exists(sourceUnpacked))
@@ -437,6 +435,8 @@ namespace AntiTokenSetup.Services
                     {
                         DeleteDirectorySafe(backupUnpacked);
                     }
+
+                    SafeAtomicCopy(asarPath, backupPath);
 
                     backupCreated = !hadBackup;
                     backupRefreshed = hadBackup;
@@ -512,8 +512,8 @@ namespace AntiTokenSetup.Services
             else
             {
                 log?.Invoke("[Restore] Restoring pristine app.asar from app.asar.backup...");
-                SafeAtomicCopy(backupPath, asarPath);
-
+                // Restore .unpacked before committing app.asar so a directory failure
+                // leaves app.asar marked patched and retries never misreport pristine state.
                 string backupUnpacked = backupPath + ".unpacked";
                 string targetUnpacked = asarPath + ".unpacked";
                 if (Directory.Exists(backupUnpacked))
@@ -524,6 +524,8 @@ namespace AntiTokenSetup.Services
                 {
                     DeleteDirectorySafe(targetUnpacked);
                 }
+
+                SafeAtomicCopy(backupPath, asarPath);
 
                 restored = true;
                 pristine = true;

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -57,7 +58,7 @@ namespace AntiTokenSetup
             foreach (string a in args)
             {
                 if (a == "--no-gui" || a == "--help" || a == "-h" ||
-                    a == "--detect-proxies" || a == "--test-proxy" ||
+                    a == "--detect-proxies" || a == "--test-proxy" || a == "--reapply" ||
                     a == "--patch-dir" || a.StartsWith("--patch-dir=", StringComparison.Ordinal) ||
                     a == "--unpatch-dir" || a.StartsWith("--unpatch-dir=", StringComparison.Ordinal) ||
                     a == "--inspect-dir" || a.StartsWith("--inspect-dir=", StringComparison.Ordinal) ||
@@ -73,12 +74,15 @@ namespace AntiTokenSetup
         {
             try
             {
+                string prefsOverride = GetArgValue(args, "--prefs");
+
                 if (HasFlag(args, "--help") || HasFlag(args, "-h"))
                 {
                     Console.WriteLine("AntiTokenSetup CLI Usage:");
-                    Console.WriteLine("  --patch-dir <resourcesDir> [--no-proxy] [--no-zh-pack] [--no-status-bar] [--proxy-port <port>] [--proxy-type <socks5|http>] [--kill] [--min-asar-size <bytes>] [--dev-bundle <path>] [--skip-dev-redirect] --no-gui");
+                    Console.WriteLine("  --patch-dir <resourcesDir> [--no-proxy] [--no-zh-pack] [--no-status-bar] [--proxy-host <host>] [--proxy-port <port>] [--proxy-type <socks5|http>] [--kill] [--min-asar-size <bytes>] [--dev-bundle <path>] [--skip-dev-redirect] [--prefs <path>] --no-gui");
+                    Console.WriteLine("  --reapply [--patch-dir <resourcesDir> | --dir <appDir>] [--kill] [--launch] [--min-asar-size <bytes>] [--dev-bundle <path>] [--skip-dev-redirect] [--prefs <path>] --no-gui");
                     Console.WriteLine("  --unpatch-dir <resourcesDir> [--no-proxy] [--kill] [--dev-bundle <path>] [--skip-dev-redirect] --no-gui");
-                    Console.WriteLine("  --inspect-dir <appOrResourcesDir>");
+                    Console.WriteLine("  --inspect-dir <appOrResourcesDir> [--prefs <path>]");
                     Console.WriteLine("  --verify-asar <asarPath> [--require-patched]");
                     Console.WriteLine("  --detect-proxies");
                     Console.WriteLine("  --test-proxy [--proxy-host <host>] --proxy-port <port> [--proxy-type <socks5|http>]");
@@ -133,6 +137,8 @@ namespace AntiTokenSetup
                 if (!string.IsNullOrEmpty(inspectDir))
                 {
                     var info = EnvironmentDetector.InspectDesktopDirectory(inspectDir, "CLI", contract);
+                    var saved = PreferencesStore.LoadInstallerPreferences(prefsOverride);
+                    var rec = PreferencesStore.ResolveCheckboxDefaults(info, saved);
                     var payload = new System.Collections.Generic.Dictionary<string, object>
                     {
                         ["rootDir"] = info.RootDir,
@@ -141,7 +147,19 @@ namespace AntiTokenSetup
                         ["hasBackup"] = info.HasBackup,
                         ["proxyInstalled"] = info.ProxyInstalled,
                         ["zhPackInstalled"] = info.ZhPackInstalled,
-                        ["statusBarInstalled"] = info.StatusBarInstalled
+                        ["statusBarInstalled"] = info.StatusBarInstalled,
+                        ["recommended"] = new System.Collections.Generic.Dictionary<string, object>
+                        {
+                            ["zhPack"] = rec.ZhPack,
+                            ["statusBar"] = rec.StatusBar,
+                            ["enableProxy"] = rec.EnableProxy,
+                            ["proxyHost"] = rec.ProxyHost,
+                            ["proxyPort"] = rec.ProxyPort,
+                            ["proxyType"] = rec.ProxyType,
+                            ["launchAfter"] = rec.LaunchAfter,
+                            ["restoredFromSaved"] = rec.RestoredFromSaved,
+                            ["detectedFromDisk"] = rec.DetectedFromDisk
+                        }
                     };
                     Console.WriteLine(JsonHelper.SerializeCompact(payload));
                     return 0;
@@ -175,6 +193,100 @@ namespace AntiTokenSetup
                 string devBundleOverride = GetArgValue(args, "--dev-bundle");
 
                 string patchDir = GetArgValue(args, "--patch-dir");
+                if (HasFlag(args, "--reapply"))
+                {
+                    var saved = PreferencesStore.LoadInstallerPreferences(prefsOverride);
+                    if (saved == null)
+                    {
+                        Console.Error.WriteLine("ERROR: No saved installation preferences found.");
+                        return 1;
+                    }
+
+                    long minSize = 3L * 1024 * 1024;
+                    string minSizeArg = GetArgValue(args, "--min-asar-size");
+                    if (!string.IsNullOrEmpty(minSizeArg) && long.TryParse(minSizeArg, out long parsedMin))
+                    {
+                        minSize = parsedMin;
+                    }
+
+                    string targetResourcesDir = null;
+                    if (!string.IsNullOrEmpty(patchDir))
+                    {
+                        targetResourcesDir = EnvironmentDetector.NormalizeDirectoryPath(patchDir);
+                    }
+                    else
+                    {
+                        string dirArg = GetArgValue(args, "--dir");
+                        if (!string.IsNullOrEmpty(dirArg))
+                        {
+                            targetResourcesDir = EnvironmentDetector.InspectDesktopDirectory(dirArg, "CLI", contract).ResourcesDir;
+                        }
+                        else if (!string.IsNullOrEmpty(saved.LastInstallDir))
+                        {
+                            var savedInfo = EnvironmentDetector.InspectDesktopDirectory(saved.LastInstallDir, "Saved", contract);
+                            if (savedInfo.HasAsar)
+                            {
+                                targetResourcesDir = savedInfo.ResourcesDir;
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(targetResourcesDir))
+                        {
+                            var installs = EnvironmentDetector.DetectDesktopInstallations(contract);
+                            foreach (var item in installs)
+                            {
+                                if (item.HasAsar)
+                                {
+                                    targetResourcesDir = item.ResourcesDir;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(targetResourcesDir))
+                    {
+                        Console.Error.WriteLine("ERROR: Could not locate Antigravity resources directory.");
+                        return 1;
+                    }
+
+                    var res = AsarPatcher.Patch(
+                        targetResourcesDir,
+                        contract,
+                        minAsarSize: minSize,
+                        skipDevRedirect: skipDevRedirect,
+                        devBundleOverride: devBundleOverride,
+                        includeZhPack: saved.ZhPack,
+                        statusBarEnabled: saved.StatusBar,
+                        log: Console.WriteLine);
+
+                    string rootDir = Path.GetDirectoryName(targetResourcesDir) ?? "";
+                    if (saved.EnableProxy)
+                    {
+                        ProxyInstaller.Install(rootDir, saved.ProxyHost, saved.ProxyPort, saved.ProxyType, Console.WriteLine);
+                    }
+
+                    saved.LastInstallDir = rootDir;
+                    PreferencesStore.SaveInstallerPreferences(saved, prefsOverride);
+
+                    if (HasFlag(args, "--launch"))
+                    {
+                        string exePath = Path.Combine(rootDir, "Antigravity.exe");
+                        if (File.Exists(exePath))
+                        {
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = exePath,
+                                WorkingDirectory = rootDir,
+                                UseShellExecute = true
+                            });
+                        }
+                    }
+
+                    Console.WriteLine($"SUCCESS: Reapplied {res.AsarPath} ({res.SizeBytes} bytes, backupCreated={res.BackupCreated})");
+                    return 0;
+                }
+
                 if (!string.IsNullOrEmpty(patchDir))
                 {
                     string normalizedPatchDir = EnvironmentDetector.NormalizeDirectoryPath(patchDir);
@@ -195,16 +307,30 @@ namespace AntiTokenSetup
                         statusBarEnabled: !noStatusBar,
                         log: Console.WriteLine);
 
+                    var prevSaved = PreferencesStore.LoadInstallerPreferences(prefsOverride);
+                    int port = prevSaved?.ProxyPort ?? 7890;
+                    string portArg = GetArgValue(args, "--proxy-port");
+                    if (!string.IsNullOrEmpty(portArg) && int.TryParse(portArg, out int p)) port = p;
+                    string host = GetArgValue(args, "--proxy-host") ?? prevSaved?.ProxyHost ?? "127.0.0.1";
+                    string type = GetArgValue(args, "--proxy-type") ?? prevSaved?.ProxyType ?? "socks5";
+                    string rootDir = Path.GetDirectoryName(normalizedPatchDir) ?? "";
+
                     if (!noProxy)
                     {
-                        int port = 7890;
-                        string portArg = GetArgValue(args, "--proxy-port");
-                        if (!string.IsNullOrEmpty(portArg) && int.TryParse(portArg, out int p)) port = p;
-                        string host = GetArgValue(args, "--proxy-host") ?? "127.0.0.1";
-                        string type = GetArgValue(args, "--proxy-type") ?? "socks5";
-                        string rootDir = Path.GetDirectoryName(normalizedPatchDir);
                         ProxyInstaller.Install(rootDir, host, port, type, Console.WriteLine);
                     }
+
+                    PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
+                    {
+                        ZhPack = !noZhPack,
+                        StatusBar = !noStatusBar,
+                        EnableProxy = !noProxy,
+                        ProxyHost = host,
+                        ProxyPort = port,
+                        ProxyType = type,
+                        LaunchAfter = prevSaved?.LaunchAfter ?? true,
+                        LastInstallDir = rootDir
+                    }, prefsOverride);
 
                     Console.WriteLine($"SUCCESS: Patched {res.AsarPath} ({res.SizeBytes} bytes, backupCreated={res.BackupCreated})");
                     return 0;

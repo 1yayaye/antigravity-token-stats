@@ -319,6 +319,27 @@ function parseJsonTolerant(raw) {
   return JSON.parse(cleaned);
 }
 
+const MANAGED_BY_ID = 'antigravity-token-stats';
+
+function isManagedProxyConfig(configPath) {
+  if (!fs.existsSync(configPath)) return false;
+  try {
+    const parsed = parseJsonTolerant(fs.readFileSync(configPath, 'utf8'));
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed._managed_by === MANAGED_BY_ID);
+  } catch {
+    return false;
+  }
+}
+
+function matchesVendorDll(targetDll, vendorDll) {
+  if (!vendorDll || !fs.existsSync(targetDll) || !fs.existsSync(vendorDll)) return false;
+  try {
+    return sha256FileSync(vendorDll) === sha256FileSync(targetDll);
+  } catch {
+    return false;
+  }
+}
+
 function mergeConfigWithExisting(targetConfigPath, options = {}) {
   if (!options.overwriteConfig && fs.existsSync(targetConfigPath)) {
     try {
@@ -473,18 +494,21 @@ function installProxy(target, options = {}) {
 
   const targetDll = path.join(dir, 'version.dll');
   const targetConfig = path.join(dir, 'config.json');
+  const managedConfig = isManagedProxyConfig(targetConfig);
+  const dllExists = fs.existsSync(targetDll);
+  const dllMatchesVendor = dllExists && matchesVendorDll(targetDll, vendorDll);
+
+  if (dllExists && !dllMatchesVendor && !managedConfig) {
+    throw new Error('Refusing to overwrite existing version.dll not managed by antigravity-token-stats.');
+  }
+  if (fs.existsSync(targetConfig) && !managedConfig && !dllMatchesVendor) {
+    throw new Error('Refusing to overwrite existing config.json not managed by antigravity-token-stats.');
+  }
 
   // Check if version.dll already exists and matches the vendor DLL by SHA256.
   // If identical, we don't need to overwrite it, avoiding Windows EBUSY locking
   // even while the application is active.
-  let needsDllCopy = true;
-  if (fs.existsSync(targetDll)) {
-    try {
-      if (sha256FileSync(vendorDll) === sha256FileSync(targetDll)) {
-        needsDllCopy = false;
-      }
-    } catch {}
-  }
+  const needsDllCopy = !dllMatchesVendor;
 
   if (needsDllCopy) {
     if (!options.skipProcessCheck && isProcessRunning(exeName) && !options.forceKill) {
@@ -538,10 +562,17 @@ function uninstallProxy(target, options = {}) {
 
   const targetDll = path.join(dir, 'version.dll');
   const targetConfig = path.join(dir, 'config.json');
+  const managedConfig = isManagedProxyConfig(targetConfig);
+  const vendorDll = getVendorDllPath();
+  const managedDll = fs.existsSync(targetDll) && (managedConfig || matchesVendorDll(targetDll, vendorDll));
 
-  if (fs.existsSync(targetDll)) {
+  let removedDll = false;
+  let removedConfig = false;
+
+  if (managedDll) {
     try {
       fs.rmSync(targetDll, { force: true });
+      removedDll = true;
     } catch (err) {
       if (err.code === 'EBUSY') {
         throw new Error(`Cannot remove version.dll: ${exeName} is currently locking the file. Close the application and retry.`);
@@ -549,14 +580,17 @@ function uninstallProxy(target, options = {}) {
       throw err;
     }
   }
-  if (fs.existsSync(targetConfig)) {
+  if (managedConfig) {
     fs.rmSync(targetConfig, { force: true });
+    removedConfig = true;
   }
 
   return {
     target,
     dir,
     success: true,
+    removedDll,
+    removedConfig,
   };
 }
 

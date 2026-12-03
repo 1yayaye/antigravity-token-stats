@@ -347,6 +347,45 @@ async function requestLoadCodeAssistTier(accessToken: string): Promise<DetectedA
   }
 }
 
+// --- Hub frame payload parser ---------------------------------------------------
+
+/**
+ * Parses a raw quota + user-status payload captured from the IDE's embedded
+ * Hub Jetski chat frame into a normalized LiveQuotaSummary.
+ */
+export function parseHostQuotaPayload(payload: unknown): LiveQuotaSummary | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as {
+    quotaResponse?: unknown;
+    tierId?: unknown;
+    tierName?: unknown;
+    teamsTier?: unknown;
+    accountIdentity?: unknown;
+    modelContextLimits?: unknown;
+  };
+  const summary = parseQuotaSummaryResponse(record.quotaResponse);
+  if (!summary) return null;
+
+  const tier = resolveSubscriptionTierFromSignals({
+    tierId: typeof record.tierId === 'string' ? record.tierId : undefined,
+    tierName: typeof record.tierName === 'string' ? record.tierName : undefined,
+    teamsTier: typeof record.teamsTier === 'number' || typeof record.teamsTier === 'string' ? record.teamsTier : undefined,
+    accountIdentity: typeof record.accountIdentity === 'string' ? record.accountIdentity : undefined,
+  });
+  if (tier) summary.detectedAccountTier = tier;
+
+  if (record.modelContextLimits && typeof record.modelContextLimits === 'object' && !Array.isArray(record.modelContextLimits)) {
+    const sanitized: Record<string, number> = {};
+    for (const [modelId, limit] of Object.entries(record.modelContextLimits as Record<string, unknown>)) {
+      if (modelId && typeof limit === 'number' && Number.isFinite(limit) && limit >= 1000) {
+        sanitized[modelId] = limit;
+      }
+    }
+    if (Object.keys(sanitized).length > 0) summary.modelContextLimits = sanitized;
+  }
+  return summary;
+}
+
 // --- cached entry point ---------------------------------------------------------
 
 let lastFetchAt = 0;

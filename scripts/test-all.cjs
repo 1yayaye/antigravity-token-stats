@@ -125,16 +125,16 @@ test('Patch script has ASAR unpack and factory backup safeguards', () => {
 test('Subscription quota countdown refreshes while mounted', () => {
   const hookCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'stats', 'useQuotaMetrics.ts'), 'utf8');
   assert(hookCode.includes('setInterval(() => setNowMs(Date.now()), 60_000)'), 'Quota hook should refresh its clock every minute');
-  assert(hookCode.includes('computeQuotaCycleMetrics(stats, liveQuota, selectedTier, nowMs)'), 'Quota hook should recompute metrics against the refreshed clock');
+  assert(hookCode.includes('computeQuotaCycleMetrics(stats, liveQuota, nowMs)'), 'Quota hook should recompute metrics against the refreshed clock');
   assert(hookCode.includes('clearInterval(timer)'), 'Quota hook should clear its clock on unmount');
 });
 
 test('Standalone has DOM race condition and hot re-injection guards', () => {
   const standaloneCode = fs.readFileSync(path.join(__dirname, '..', 'hosts', 'antigravity', 'src', 'standalone.tsx'), 'utf8');
 
-  assert(standaloneCode.includes('DOM structure changed during injection scan'), 'Should warn about structure changes');
   assert(standaloneCode.includes('!parent.contains(modelsBtn)'), 'Should check parent containment');
-  assert(standaloneCode.includes('DOM changed before button insertion'), 'Should warn about insertion race');
+  assert(standaloneCode.includes("!parent.contains(modelsBtn) || modal.querySelector('#antigravity-stats-nav-btn')"), 'Should re-verify DOM before button insertion');
+  assert(standaloneCode.includes('aux-pane-floating-composer'), 'Should skip statusbar mount inside floating composer');
   assert(standaloneCode.includes('removeEventListener(EVENT_STATS_UPDATED'), 'Hot re-injection must unbind previous stats listener to avoid React #321');
   assert(standaloneCode.includes('__ANTIGRAVITY_PILL_HEARTBEAT__'), 'Hot re-injection must clear previous bundle heartbeat timer');
   assert(standaloneCode.includes('__ANTIGRAVITY_SCAN_TIMER__'), 'Hot re-injection must clear pending scan debounce timer');
@@ -332,7 +332,7 @@ test('Phase 2.5 recovers daily stats, costUsd, and duration when transcript.json
     const db = new DatabaseSync(dbPath);
     db.exec('CREATE TABLE gen_metadata (idx INTEGER, data BLOB); CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_payload BLOB, metadata BLOB);');
 
-    // Insert 1M input tokens on gemini-4-carbon ($2.00)
+    // Insert 1M input tokens on gemini-4-carbon ($4.00)
     const usageBuf = Buffer.concat([Buffer.from([0x10]), encodeVarint(1000000)]);
     const modelStr = Buffer.from('gemini-4-carbon', 'utf8');
     const msg1 = Buffer.concat([
@@ -362,7 +362,7 @@ test('Phase 2.5 recovers daily stats, costUsd, and duration when transcript.json
     assert(out.activity.totalTasks === 1, `Expected 1 task from steps.metadata, got ${out.activity.totalTasks}`);
     assert(out.sessions['no-transcript-session']?.totalTokens === 1000000, 'Session summary must preserve DB tokens when transcript is absent');
     const dayEntries = Object.values(out.activity.dailyStats || {});
-    assert(dayEntries.length === 1 && dayEntries[0].costUsd === 2, `Expected $2.00 Pro model cost, got ${JSON.stringify(dayEntries)}`);
+    assert(dayEntries.length === 1 && dayEntries[0].costUsd === 4, `Expected $4.00 Carbon model cost, got ${JSON.stringify(dayEntries)}`);
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
@@ -434,8 +434,8 @@ test('Exact DB step timestamps win when the transcript only knows part of the se
     const daily = out.activity.dailyStats || {};
     const a = daily[localKey(dayA)];
     const b = daily[localKey(dayB)];
-    assert(a && a.costUsd === 2 && a.tokens === 1000000, `Expected first DB day to keep its $2, got ${JSON.stringify(a)}`);
-    assert(b && b.costUsd === 2 && b.tokens === 1000000, `Expected second DB day to keep its $2, got ${JSON.stringify(b)}`);
+    assert(a && a.costUsd === 4 && a.tokens === 1000000, `Expected first DB day to keep its $4, got ${JSON.stringify(a)}`);
+    assert(b && b.costUsd === 4 && b.tokens === 1000000, `Expected second DB day to keep its $4, got ${JSON.stringify(b)}`);
     assert(daily[localKey(transcriptDay)]?.costUsd === 0, `Transcript day must not absorb DB cost, got ${JSON.stringify(daily[localKey(transcriptDay)])}`);
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
@@ -483,6 +483,88 @@ test('Persistent cache defaults outside the Antigravity data directory', () => {
     assert(result.status === 0, `Cache path subprocess failed: ${result.stderr}`);
     const cachePath = result.stdout.trim().split(/\r?\n/).at(-1);
     assert(!cachePath.startsWith(tmpRoot), 'Default cache must not live under the Antigravity data directory');
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('paths.cjs readPreferences and updateUiPreference preserve sibling installer settings', () => {
+  const os = require('node:os');
+  const { readPreferences, updateUiPreference } = require('../hosts/antigravity/scripts/paths.cjs');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-prefs-'));
+  const prefsPath = path.join(tmpRoot, 'preferences.json');
+  try {
+    assert(Object.keys(readPreferences(prefsPath)).length === 0, 'Missing preferences.json must return empty object');
+    fs.writeFileSync(prefsPath, JSON.stringify({
+      installer: { zhPack: true, statusBar: true, enableProxy: true, proxyPort: 7890 },
+    }, null, 2), 'utf8');
+
+    const ui = updateUiPreference('statusBarDisplayMode', 'standard', prefsPath);
+    assert(ui.statusBarDisplayMode === 'standard', 'updateUiPreference must return updated ui object');
+
+    const stored = readPreferences(prefsPath);
+    assert(stored.ui?.statusBarDisplayMode === 'standard', 'UI preference must be saved');
+    assert(stored.installer?.zhPack === true, 'Existing installer section must be preserved');
+    assert(stored.installer?.proxyPort === 7890, 'Existing installer proxyPort must be preserved');
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('loader.cjs IPC set-ui-pref validates, persists to preferences.json, and broadcasts updates', () => {
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-loader-prefs-'));
+  const prefsPath = path.join(tmpRoot, 'preferences.json');
+  try {
+    const script = `
+      const assert = require('node:assert');
+      const Module = require('node:module');
+      const contract = require('./src/injection-contract.cjs');
+      const handlers = {};
+      const executed = [];
+      const fakeWc = {
+        isDestroyed: () => false,
+        getType: () => 'window',
+        getURL: () => 'https://127.0.0.1:4321/main',
+        executeJavaScript: async (code) => { executed.push(code); return true; },
+      };
+      const fakeElectron = {
+        app: { on: () => {}, isReady: () => false, whenReady: () => Promise.resolve() },
+        BrowserWindow: { getAllWindows: () => [] },
+        webContents: { getAllWebContents: () => [fakeWc] },
+        ipcMain: {
+          removeHandler: () => {},
+          handle: (ch, fn) => { handlers[ch] = fn; },
+        },
+      };
+      const origLoad = Module._load;
+      Module._load = function (request, parent, isMain) {
+        if (request === 'electron') return fakeElectron;
+        return origLoad.apply(this, arguments);
+      };
+      (async () => {
+        require('./hosts/antigravity/scripts/loader.cjs');
+        const handler = handlers[contract.IPC_REQUEST_SYNC];
+        assert(typeof handler === 'function', 'IPC_REQUEST_SYNC handler must be registered');
+        const bad = await handler(null, { action: 'set-ui-pref', key: 'statusBarDisplayMode', value: 'bogus' });
+        assert.strictEqual(bad.success, false, 'Invalid mode must be rejected');
+        const ok = await handler(null, { action: 'set-ui-pref', key: 'statusBarDisplayMode', value: 'compact' });
+        assert.strictEqual(ok.success, true, 'Valid mode must succeed');
+        assert.strictEqual(ok.ui.statusBarDisplayMode, 'compact');
+        const saved = require('./hosts/antigravity/scripts/paths.cjs').readPreferences(process.env.ANTIGRAVITY_PREFS_PATH);
+        assert.strictEqual(saved.ui.statusBarDisplayMode, 'compact');
+        assert(executed.some(s => s.includes(contract.WINDOW_PREFS) && s.includes(contract.EVENT_PREFS_UPDATED) && s.includes('"compact"')), 'Must broadcast EVENT_PREFS_UPDATED');
+        process.exit(0);
+      })().catch((err) => { console.error(err); process.exit(1); });
+    `;
+    const result = spawnSync(process.execPath, ['-e', script], {
+      cwd: path.join(__dirname, '..'),
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, ANTIGRAVITY_PREFS_PATH: prefsPath, ANTIGRAVITY_DATA_DIR: tmpRoot },
+    });
+    assert(result.status === 0, `Loader IPC prefs test failed: ${result.stderr || result.stdout}`);
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }

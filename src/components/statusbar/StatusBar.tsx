@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import ReactDOM from 'react-dom';
 import type { SessionTelemetry } from '../../types/telemetry';
 import { formatCompactTokens } from '../../utils/telemetry-format';
-import { CONTAINER_POPOVER_ID } from '../../injection-contract.cjs';
+import { CONTAINER_POPOVER_ID, EVENT_PREFS_UPDATED, IPC_REQUEST_SYNC, WINDOW_PREFS, WINDOW_SYNC_BRIDGE } from '../../injection-contract.cjs';
 import { SessionStatsPopover } from './SessionStatsPopover';
 import { TokenUsagePopover } from './TokenUsagePopover';
 import { ContextUsagePopover } from './ContextUsagePopover';
@@ -27,7 +27,16 @@ function normalizeStatusBarDisplayMode(raw: string | null | undefined): StatusBa
   return raw === 'standard' || raw === 'compact' ? raw : 'detailed';
 }
 
+function readHostStatusBarDisplayMode(): StatusBarDisplayMode | null {
+  if (typeof window === 'undefined') return null;
+  const prefs = (window as unknown as Record<string, { statusBarDisplayMode?: unknown } | undefined>)[WINDOW_PREFS];
+  const raw = prefs?.statusBarDisplayMode;
+  return raw === 'detailed' || raw === 'standard' || raw === 'compact' ? raw : null;
+}
+
 export function getStatusBarDisplayMode(): StatusBarDisplayMode {
+  const hostMode = readHostStatusBarDisplayMode();
+  if (hostMode) return hostMode;
   if (typeof localStorage === 'undefined') return 'detailed';
   try {
     return normalizeStatusBarDisplayMode(localStorage.getItem(STATUSBAR_DISPLAY_MODE_STORAGE_KEY));
@@ -38,6 +47,23 @@ export function getStatusBarDisplayMode(): StatusBarDisplayMode {
 
 export function setStatusBarDisplayMode(mode: StatusBarDisplayMode): void {
   const normalized = normalizeStatusBarDisplayMode(mode);
+  if (typeof window !== 'undefined') {
+    const win = window as unknown as Record<string, any>;
+    const syncBridge = win[WINDOW_SYNC_BRIDGE];
+    if ((win[WINDOW_PREFS] && typeof win[WINDOW_PREFS] === 'object') || syncBridge) {
+      const prevPrefs = win[WINDOW_PREFS] && typeof win[WINDOW_PREFS] === 'object' ? win[WINDOW_PREFS] : {};
+      win[WINDOW_PREFS] = { ...prevPrefs, statusBarDisplayMode: normalized };
+    }
+    const payload = { action: 'set-ui-pref', key: 'statusBarDisplayMode', value: normalized };
+    if (syncBridge && typeof syncBridge.requestSync === 'function') {
+      Promise.resolve(syncBridge.requestSync(payload)).catch(() => {});
+    } else if (typeof win.require === 'function') {
+      try {
+        const electron = win.require('electron');
+        electron?.ipcRenderer?.invoke(IPC_REQUEST_SYNC, payload)?.catch?.(() => {});
+      } catch {}
+    }
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(STATUSBAR_DISPLAY_MODE_STORAGE_KEY, normalized);
@@ -57,8 +83,16 @@ export function useStatusBarDisplayMode(overrideMode?: StatusBarDisplayMode): {
     setStoredMode(getStatusBarDisplayMode());
     const listener = (next: StatusBarDisplayMode) => setStoredMode(next);
     displayModeListeners.add(listener);
+    const onPrefsUpdated = () => setStoredMode(getStatusBarDisplayMode());
+    const canListenWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+    if (canListenWindow) {
+      window.addEventListener(EVENT_PREFS_UPDATED, onPrefsUpdated);
+    }
     return () => {
       displayModeListeners.delete(listener);
+      if (canListenWindow) {
+        window.removeEventListener(EVENT_PREFS_UPDATED, onPrefsUpdated);
+      }
     };
   }, []);
 

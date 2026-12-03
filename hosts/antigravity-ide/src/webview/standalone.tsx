@@ -17,12 +17,11 @@ export type Theme = 'dark' | 'light';
 const WIDGET_ORDER: Widget[] = ['session', 'tokens', 'context'];
 const LANG_STORAGE_KEY = 'antigravity-ide-stats-lang';
 const EMPTY_STATE: IdeHostState = {
-  stats: null, quota: null, activeSessionId: null, sessionTitle: null, session: null, contextLimit: null, error: null,
+  stats: null, quota: null, activeSessionId: null, sessionTitle: null, session: null, contextLimit: null, dataScope: 'ide', error: null,
 };
 const POOLS = [
   { pool: 'gemini', key: 'weeklyGemini', name: 'Gemini' },
   { pool: 'claude', key: 'weeklyClaude', name: 'Claude / GPT' },
-  { pool: 'argon', key: 'weeklyArgon', name: 'Argon' },
 ] as const;
 
 const COPY = {
@@ -58,7 +57,9 @@ const COPY = {
     outputCol: '输出',
     thinkCol: '思考¹',
     rangeLabels: ['今日', '近七天', '近三十天'] as const,
+    sharedScopeNote: '今日 / 近 30 天汇总含 IDE 与桌面端共享数据（Hub 模式）',
     rangeNote: '全部 IDE 项目与会话 · 按本机自然日。¹思考已包含在输出内，不重复计入总量；记录不完整的分项显示 —。',
+    rangeNoteShared: 'Antigravity 共享汇总（IDE + 桌面端）· 按本机自然日。¹思考已包含在输出内，不重复计入总量；记录不完整的分项显示 —。',
     missingBreakdownTitle: '分项不可用',
     ctxTitle: '上下文窗口',
     ctxHero: (pct: number) => `已用 ${pct}%（剩余 ${100 - pct}%）`,
@@ -81,7 +82,6 @@ const COPY = {
     unavailable: '不可用',
     noSample: '暂无样本',
     resetsIn: '距离重置',
-    resetTime: '重置时间',
     quotaShareNote: (t: string) => `同组模型共享周额度 · 更新于 ${t}`,
     cycleDetail: (cost: string, cap: string) => `API 等值消耗 ${cost} / 估算容量 ${cap}`,
     cycleExtrap: '历史不足四周，已按现有周记录外推估算。',
@@ -128,7 +128,9 @@ const COPY = {
     outputCol: 'Output',
     thinkCol: 'Thinking¹',
     rangeLabels: ['Today', 'Last 7d', 'Last 30d'] as const,
+    sharedScopeNote: 'Today & 30d totals include shared IDE + Desktop history (Hub mode)',
     rangeNote: 'All IDE projects & sessions · local calendar days. ¹Thinking is included in output; incomplete breakdowns show —.',
+    rangeNoteShared: 'Shared Antigravity totals (IDE + Desktop) · local calendar days. ¹Thinking is included in output; incomplete breakdowns show —.',
     missingBreakdownTitle: 'Breakdown unavailable',
     ctxTitle: 'Context window',
     ctxHero: (pct: number) => `${pct}% used (${100 - pct}% left)`,
@@ -151,7 +153,6 @@ const COPY = {
     unavailable: 'Unavailable',
     noSample: 'No sample',
     resetsIn: 'Resets in',
-    resetTime: 'Reset time',
     quotaShareNote: (t: string) => `Models in this group share quota. Updated ${t}`,
     cycleDetail: (cost: string, cap: string) => `API equiv. spend ${cost} / est. cap ${cap}`,
     cycleExtrap: 'Insufficient 4-week history; extrapolated from recorded cycles.',
@@ -477,6 +478,9 @@ function SessionStatsCard({ state, lang }: { state: IdeHostState; lang: Lang }) 
           {session ? t.turnsSuffix(turns, steps, samples) : t.noSessionMeta}
         </span>
       </div>
+      {state.activeSessionId && state.sessionTitle ? (
+        <div className="anti-ide-session-name" title={state.sessionTitle}>{state.sessionTitle}</div>
+      ) : null}
       <div className="anti-ide-divider" />
       {!session ? (
         <div className="anti-ide-empty-box"><InfoIcon /><span>{t.sessionEmpty}</span></div>
@@ -552,6 +556,9 @@ function TokenUsageCard({
           </div>
         </div>
       </div>
+      {state.dataScope === 'shared' ? (
+        <p className="anti-ide-card-note" data-scope="shared">{t.sharedScopeNote}</p>
+      ) : null}
       <div className="anti-ide-divider" />
       <button
         type="button"
@@ -605,7 +612,9 @@ function TokenUsageCard({
               </tbody>
             </table>
           </div>
-          <p className="anti-ide-card-note">{t.rangeNote}</p>
+          <p className="anti-ide-card-note">
+            {state.dataScope === 'shared' ? t.rangeNoteShared : t.rangeNote}
+          </p>
         </div>
       ) : null}
     </div>
@@ -637,7 +646,7 @@ function ContextQuotaCard({
   const pools = availablePools(state.quota);
   const activePool = pools.find(p => p.pool === selectedPool) || pools[0] || null;
   const cycles = state.stats && pools.length > 0
-    ? computeQuotaCycleMetrics(state.stats, state.quota, state.quota?.detectedAccountTier?.tier ?? 'pro')
+    ? computeQuotaCycleMetrics(state.stats, state.quota)
     : null;
   const poolMetrics = activePool ? cycles?.pools[activePool.pool] : null;
   const validFraction = Boolean(
@@ -659,8 +668,8 @@ function ContextQuotaCard({
     <div className="anti-ide-card" data-card="context">
       <div className="anti-ide-card-header">
         <span className="anti-ide-card-title"><ClockIcon /><span>{t.ctxTitle}</span></span>
-        {session && state.sessionTitle ? (
-          <span className="anti-ide-card-subtitle">{state.sessionTitle}</span>
+        {state.activeSessionId && state.sessionTitle ? (
+          <span className="anti-ide-card-subtitle" title={state.sessionTitle}>{state.sessionTitle}</span>
         ) : null}
       </div>
 
@@ -718,7 +727,7 @@ function ContextQuotaCard({
             >
               {pools.length > 0 ? (
                 pools.map(p => (
-                  <option key={p.pool} value={p.pool}>{p.bucket.displayName || p.name}</option>
+                  <option key={p.pool} value={p.pool}>{p.name}</option>
                 ))
               ) : (
                 <option value="gemini">Gemini</option>
@@ -757,14 +766,6 @@ function ContextQuotaCard({
               <div className="anti-ide-kv-row">
                 <span className="anti-ide-kv-label">{t.resetsIn}</span>
                 <span className="anti-ide-kv-value">{formatResetCountdown(activePool.bucket.resetTime, lang)}</span>
-              </div>
-              <div className="anti-ide-kv-row">
-                <span className="anti-ide-kv-label">{t.resetTime}</span>
-                <span className="anti-ide-kv-value">
-                  {activePool.bucket.resetTime && Number.isFinite(Date.parse(activePool.bucket.resetTime))
-                    ? timestamp(activePool.bucket.resetTime, lang)
-                    : '—'}
-                </span>
               </div>
             </div>
             <p className="anti-ide-card-note">{t.quotaShareNote(timestamp(state.quota?.capturedAt, lang))}</p>

@@ -9,6 +9,9 @@ dist-release/
 hosts/antigravity/installer/EmbeddedAssets/
 hosts/antigravity/installer/bin/
 hosts/antigravity/installer/obj/
+hosts/antigravity-ide/installer/EmbeddedAssets/
+hosts/antigravity-ide/installer/bin/
+hosts/antigravity-ide/installer/obj/
 
 # Local scratch, logs, empty leftovers
 .scratch/

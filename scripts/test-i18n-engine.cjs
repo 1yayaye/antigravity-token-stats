@@ -167,6 +167,49 @@ assert.strictEqual(testTranslate("Run a prompt on a schedule, like a morning sum
 assert.strictEqual(testTranslate('No automations match “daily”.'), '没有匹配“daily”的自动化任务。');
 assert.strictEqual(testTranslate('Step 1 of 3'), '第 1 / 3 步');
 assert.strictEqual(testTranslate('An automation with the ID “abc” already exists.'), 'ID 为“abc”的自动化任务已存在。');
+assert.strictEqual(testTranslate('Input Box'), '输入框');
+assert.strictEqual(testTranslate('Orchestrator Settings'), '编排器设置');
+assert.strictEqual(testTranslate('Model cannot be changed while the agent is running'), '智能体运行期间无法切换模型');
+assert.strictEqual(
+  testTranslate('Model: Gemini 4 Neon High, Model cannot be changed while the agent is running'),
+  '模型：Gemini 4 Neon High，智能体运行期间无法切换模型'
+);
+assert.strictEqual(
+  testTranslate('Select model, current: Gemini 4 Neon Medium. Applies to /btw and messages sent after this turn'),
+  '选择模型，当前：Gemini 4 Neon Medium（将应用于 /btw 及本轮之后的后续消息）'
+);
+assert.strictEqual(
+  testTranslate('Select model, current: Gemini 4 Neon Medium. Applies to messages sent after this turn'),
+  '选择模型，当前：Gemini 4 Neon Medium（将应用于本轮之后的后续消息）'
+);
+assert.strictEqual(testTranslate('Ask anything'), '输入任何内容');
+assert.strictEqual(testTranslate('Zoom In'), '放大');
+assert.strictEqual(testTranslate('Reset Zoom'), '重置缩放');
+assert.strictEqual(testTranslate('Working — restore split view'), 'Working — 恢复分屏视图');
+assert.strictEqual(testTranslate('View Usage'), null, 'Model selector View Usage must stay English');
+assert.strictEqual(testTranslate('Higher limits on AI Ultra'), null, 'Model selector plan subtitle must stay English');
+assert.strictEqual(testTranslate('Upgrade to AI Ultra'), null, 'Model selector upgrade CTA must stay English');
+assert.strictEqual(testTranslate('Weekly limit'), null, 'View Usage panel labels must stay English');
+assert.strictEqual(testTranslate('5h limit'), null, 'View Usage panel labels must stay English');
+assert.strictEqual(
+  testTranslate('Agent permissions preset: Turbo, Permissions cannot be changed while the agent is running'),
+  '智能体权限预设：Turbo，智能体运行期间无法修改权限'
+);
+assert.strictEqual(
+  testTranslate('You have used some of your weekly limit, it will fully refresh in 6 days, 23 hours.'),
+  '您已使用部分本周配额，将在 6 天 23 小时 后完全刷新。'
+);
+assert.strictEqual(
+  testTranslate('You have used all of your 5-hour limit, it will fully refresh in 4 hours, 49 minutes.'),
+  '您已使用全部 5 小时配额，将在 4 小时 49 分钟 后完全刷新。'
+);
+assert.strictEqual(testTranslate('Plugin: chrome-devtools-plugin'), '插件：chrome-devtools-plugin');
+assert.strictEqual(testTranslate('Toggle Environment Selector'), null, 'Shortcuts page items must remain untranslated');
+assert.strictEqual(testTranslate('Keyboard shortcuts for quick navigation and control.'), null, 'Shortcuts page subtitle must remain English');
+assert.strictEqual(testTranslate('Search shortcuts'), null, 'Shortcuts search label must remain English');
+assert.strictEqual(testTranslate('Shortcut Ctrl+K for Open Conversation Picker'), null, 'Shortcut aria labels must remain English');
+assert(dict.EXCLUSION_SELECTORS.includes('[data-testid^="shortcut-row-"]'), 'Shortcut rows must be excluded from translation');
+assert(dict.EXCLUSION_SELECTORS.includes('.max-w-2xl:has([data-testid^="shortcut-row-"])'), 'Shortcuts settings pane must be excluded from translation');
 assert.strictEqual(testTranslate('Custom prompt from user'), null);
 assert.strictEqual(testTranslate('constructor'), null, 'Object.prototype members must not translate');
 console.log('PASS: Dynamic RegExp pattern transformations work accurately');

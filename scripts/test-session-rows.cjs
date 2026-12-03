@@ -49,10 +49,10 @@ process.on('exit', () => {
 const convDir = path.join(fixtureDir, 'conversations');
 fs.mkdirSync(convDir, { recursive: true });
 
-// gemini-4-carbon bills $2 per 1M input tokens, so each session's expected cost is exact.
-makeSessionDb(convDir, 'row-recent', [1000000]);            // $2, mtime = now
-makeSessionDb(convDir, 'row-running', [500000]);            // $1, mtime = 3 days ago, host says running
-makeSessionDb(convDir, 'row-old', [1000000, 1000000]);      // $4, mtime = 3 days ago, idle
+// gemini-4-carbon bills $4 per 1M input tokens, so each session's expected cost is exact.
+makeSessionDb(convDir, 'row-recent', [1000000]);            // $4, mtime = now
+makeSessionDb(convDir, 'row-running', [500000]);            // $2, mtime = 3 days ago, host says running
+makeSessionDb(convDir, 'row-old', [1000000, 1000000]);      // $8, mtime = 3 days ago, idle
 
 const threeDaysAgo = new Date(Date.now() - 3 * DAY_MS);
 fs.utimesSync(path.join(convDir, 'row-running.db'), threeDaysAgo, threeDaysAgo);
@@ -78,7 +78,7 @@ try {
   assert.ok(stats.sessions['row-recent'], 'A session touched today must keep full live detail');
   assert.ok(stats.sessions['row-running'], 'A running session must keep full live detail despite its old mtime');
   assert.ok(!stats.sessions['row-old'], 'A stale idle session must not ship full live detail');
-  assert.strictEqual(stats.sessions['row-recent'].costUsd, 2, 'Live summaries must carry the session cost');
+  assert.strictEqual(stats.sessions['row-recent'].costUsd, 4, 'Live summaries must carry the session cost');
   assert.strictEqual(stats.sessions['row-running'].isRunning, true, 'Host run state must surface in live session summaries');
   console.log('PASS: sessions trimmed to running/recent while costs stay attached');
 
@@ -100,7 +100,7 @@ try {
     process.env.ANTIGRAVITY_DATA_DIR = loneDir;
     const loneStats = computeStats(true);
     assert.ok(loneStats.sessions['lone-old'], 'The single newest session must keep live detail even when stale');
-    assert.strictEqual(loneStats.sessions['lone-old'].costUsd, 2, 'Lone session cost must be exact');
+    assert.strictEqual(loneStats.sessions['lone-old'].costUsd, 4, 'Lone session cost must be exact');
   } finally {
     process.env.ANTIGRAVITY_DATA_DIR = fixtureDir;
     try { fs.rmSync(loneDir, { recursive: true, force: true }); } catch {}

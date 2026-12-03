@@ -32,7 +32,7 @@ async function main() {
     });
     const { fetchLiveQuota } = require(outfile);
     const quota = await fetchLiveQuota(true);
-    if (!quota || (!quota.weeklyGemini && !quota.weeklyClaude && !quota.weeklyArgon)) {
+    if (!quota || (!quota.weeklyGemini && !quota.weeklyClaude)) {
       console.error('[probe-quota] No live quota available (no IDE login token or endpoint refused the request).');
       process.exitCode = 1;
       return;
@@ -42,7 +42,6 @@ async function main() {
       detectedAccountTier: quota.detectedAccountTier ?? null,
       weeklyGemini: quota.weeklyGemini,
       weeklyClaude: quota.weeklyClaude,
-      weeklyArgon: quota.weeklyArgon,
     }, null, 2));
   } catch (err) {
     console.error('[probe-quota] Failed:', err.message);

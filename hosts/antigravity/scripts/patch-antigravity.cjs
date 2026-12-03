@@ -266,7 +266,6 @@ try {
     if (!alreadyModified) {
       const isUpdate = fs.existsSync(backupPath);
       log(isUpdate ? '   Refreshing factory backup from validated app.asar...' : '   Saving factory backup: app.asar.backup...');
-      safeAtomicReplace(asarPath, backupPath);
       const initialUnpacked = asarPath + '.unpacked';
       const backupUnpacked = backupPath + '.unpacked';
       if (fs.existsSync(initialUnpacked)) {
@@ -274,21 +273,29 @@ try {
       } else if (fs.existsSync(backupUnpacked)) {
         fs.rmSync(backupUnpacked, { recursive: true, force: true });
       }
+      safeAtomicReplace(asarPath, backupPath);
       backupCreated = !isUpdate;
       log('   ✓ Factory backup saved.');
     }
 
-    // Safe atomic replacement
+    // Safe atomic replacement: update .unpacked before committing app.asar so
+    // a directory failure never leaves a patched archive paired with stale unpacked files.
     log('[5/5] Applying patched app.asar...');
+    const newUnpacked = newAsarPath + '.unpacked';
+    const targetUnpacked = asarPath + '.unpacked';
+    const backupUnpacked = backupPath + '.unpacked';
+    let replacedUnpacked = false;
     try {
-      safeAtomicReplace(newAsarPath, asarPath);
-      const newUnpacked = newAsarPath + '.unpacked';
-      const targetUnpacked = asarPath + '.unpacked';
       if (fs.existsSync(newUnpacked)) {
         safeReplaceDirectory(newUnpacked, targetUnpacked);
+        replacedUnpacked = true;
       }
+      safeAtomicReplace(newAsarPath, asarPath);
       asar.uncacheAll();
     } catch (err) {
+      if (replacedUnpacked && fs.existsSync(backupUnpacked)) {
+        try { safeReplaceDirectory(backupUnpacked, targetUnpacked); } catch {}
+      }
       if (err.code === 'EBUSY') {
         throw new Error('Failed to replace app.asar because Antigravity is currently running. Please close Antigravity and retry.');
       }

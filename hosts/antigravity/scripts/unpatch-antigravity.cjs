@@ -74,14 +74,16 @@ function unpatch(options = {}) {
 
   log('[Restore] Restoring pristine app.asar from backup...');
   try {
-    safeAtomicReplace(backupPath, asarPath);
+    // Restore .unpacked before committing app.asar so a directory lock failure
+    // leaves app.asar marked patched and retries never misreport pristine state.
     const backupUnpacked = backupPath + '.unpacked';
     const targetUnpacked = asarPath + '.unpacked';
     if (fs.existsSync(backupUnpacked)) {
       safeReplaceDirectory(backupUnpacked, targetUnpacked);
     } else if (fs.existsSync(targetUnpacked)) {
-      try { fs.rmSync(targetUnpacked, { recursive: true, force: true }); } catch {}
+      fs.rmSync(targetUnpacked, { recursive: true, force: true });
     }
+    safeAtomicReplace(backupPath, asarPath);
     try {
       const asar = require('@electron/asar');
       asar.uncacheAll();

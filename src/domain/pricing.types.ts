@@ -6,7 +6,7 @@ export interface CapturedQuotaBucket {
   resetTime: string | null;  // ISO string
 }
 
-export type QuotaPoolId = 'gemini' | 'claude' | 'argon';
+export type QuotaPoolId = 'gemini' | 'claude';
 
 export type SubscriptionTierId = 'free' | 'pro' | 'ultra_5x' | 'ultra_20x';
 
@@ -26,7 +26,6 @@ export interface LiveQuotaSummary {
   capturedAt: string;
   weeklyGemini?: CapturedQuotaBucket;
   weeklyClaude?: CapturedQuotaBucket;
-  weeklyArgon?: CapturedQuotaBucket;
   description?: string;
   detectedAccountTier?: DetectedAccountTier;
   /** Runtime-sniffed context window limits keyed by modelId when provided by host. */

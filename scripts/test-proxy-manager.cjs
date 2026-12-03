@@ -136,6 +136,23 @@ console.log('\n--- Testing Mock Installation & Uninstallation Lifecycle ---');
     const afterStatus = proxyManager.getTargetStatus('desktop', tmpDir);
     assert.strictEqual(afterStatus.installed, false);
     console.log('PASS: getTargetStatus reports installed: false after removal');
+
+    // 3. Ownership protection: never overwrite or delete third-party version.dll / config.json
+    const foreignDll = path.join(tmpDir, 'version.dll');
+    const foreignCfg = path.join(tmpDir, 'config.json');
+    fs.writeFileSync(foreignDll, 'third-party-dll-binary');
+    fs.writeFileSync(foreignCfg, JSON.stringify({ thirdParty: true }));
+
+    assert.throws(
+      () => proxyManager.installProxy('desktop', { dir: tmpDir, port: 7890, type: 'socks5', skipProcessCheck: true }),
+      /not managed by antigravity-token-stats/
+    );
+    const foreignUninstall = proxyManager.uninstallProxy('desktop', { dir: tmpDir, skipProcessCheck: true });
+    assert.strictEqual(foreignUninstall.removedDll, false);
+    assert.strictEqual(foreignUninstall.removedConfig, false);
+    assert.strictEqual(fs.readFileSync(foreignDll, 'utf8'), 'third-party-dll-binary', 'Foreign version.dll must not be deleted');
+    assert.strictEqual(JSON.parse(fs.readFileSync(foreignCfg, 'utf8')).thirdParty, true, 'Foreign config.json must not be deleted');
+    console.log('PASS: installProxy and uninstallProxy protect third-party version.dll and config.json');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

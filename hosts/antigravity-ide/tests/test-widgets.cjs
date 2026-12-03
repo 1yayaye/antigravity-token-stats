@@ -40,6 +40,10 @@ const session = {
 const context = { ...empty, activeSessionId: 'visible-chat', sessionTitle: 'Visible chat', session };
 assert.equal(widgetSummaries(context).session, '104.6 tok/s');
 const sessionHtml = render('session', context);
+assert(sessionHtml.includes('title="Visible chat"'), 'Session card must render sessionTitle with full title tooltip');
+assert(sessionHtml.includes('>Visible chat</div>'), 'Session card must display visible sessionTitle');
+assert(!render('session', { ...context, sessionTitle: null }).includes('anti-ide-session-name'));
+assert(!render('session', { ...context, activeSessionId: null }).includes('Visible chat'));
 assert(sessionHtml.includes('3 轮 · 15 步 · 5 次采样'));
 assert(sessionHtml.includes('53.00s'));
 assert(sessionHtml.includes('8.00s'));
@@ -56,6 +60,9 @@ console.log('PASS: session card renders metrics, samples, last request TPS, and 
 // 3. Context card: verified limits, unconfirmed limit honesty, and recorded streaming sample
 assert.equal(widgetSummaries(context).context, 'Ctx 1.0K');
 const unconfirmedContextHtml = render('context', context);
+assert(unconfirmedContextHtml.includes('title="Visible chat"'), 'Context card must render sessionTitle with tooltip');
+assert(unconfirmedContextHtml.includes('>Visible chat</span>'));
+assert(!render('context', { ...context, sessionTitle: null }).includes('anti-ide-card-subtitle'));
 assert(unconfirmedContextHtml.includes('上限未确认'));
 assert(!unconfirmedContextHtml.includes('256'));
 assert(unconfirmedContextHtml.includes('生成中 · 保留最近一次已记录采样'));
@@ -64,8 +71,18 @@ const confirmedContextHtml = render('context', { ...context, contextLimit: 2000 
 assert(confirmedContextHtml.includes('已用 50%（剩余 50%）'));
 assert(confirmedContextHtml.includes('1.0K 已用 / 2.0K 上限'));
 assert(confirmedContextHtml.includes('width:50%'));
+const switchedContext = {
+  ...context, contextLimit: 256000,
+  session: { ...session, modelName: 'claude-sonnet-5-5', promptTokens: 128000, compactionLimit: 256000 },
+};
+assert.equal(widgetSummaries(switchedContext).context, 'Ctx 50%');
+const switchedHtml = render('context', switchedContext);
+assert(switchedHtml.includes('128.0K 已用 / 256.0K 上限'));
+assert(switchedHtml.includes('已用 50%（剩余 50%）'));
 assert.equal(widgetSummaries({ ...context, activeSessionId: null }).context, 'Ctx --');
-assert(render('context', { ...context, activeSessionId: null }).includes('未识别当前聊天'));
+const unrecognizedContextHtml = render('context', { ...context, activeSessionId: null });
+assert(unrecognizedContextHtml.includes('未识别当前聊天'));
+assert(!unrecognizedContextHtml.includes('Visible chat'));
 const freshContext = { ...empty, activeSessionId: 'fresh-chat', contextLimit: 256000, session: { ...session, turnsCount: 0, promptTokens: 0 } };
 assert.equal(widgetSummaries(freshContext).context, 'Ctx 待采样', 'Fresh chat with 0 turns must not report Ctx 0%');
 const freshContextHtml = render('context', freshContext);
@@ -76,11 +93,20 @@ console.log('PASS: current chat, verified limits, and unconfirmed limit honesty'
 
 // 4. Quota section inside context card: pool switching, invalid fractions, 4-week estimates, and language toggle
 assert(render('context', empty).includes('额度不可用'));
-const bucket = { displayName: 'Gemini', remainingFraction: 0.75, usedFraction: 0.25, resetTime: new Date(Date.now() + 86400000).toISOString() };
-const quota = { capturedAt: new Date().toISOString(), weeklyGemini: bucket, weeklyClaude: { ...bucket, displayName: 'Claude / GPT', remainingFraction: 0.2, usedFraction: 0.8 } };
+const bucket = { displayName: 'Weekly Limit Remaining', remainingFraction: 0.75, usedFraction: 0.25, resetTime: new Date(Date.now() + 86400000).toISOString() };
+const quota = {
+  capturedAt: new Date().toISOString(),
+  weeklyGemini: bucket,
+  weeklyClaude: { ...bucket, displayName: 'Weekly Limit Remaining', remainingFraction: 0.2, usedFraction: 0.8 },
+};
 const geminiHtml = render('context', { ...empty, quota }, { selectedPool: 'gemini' });
 assert(geminiHtml.includes('75%'));
 assert(geminiHtml.includes('暂无样本'));
+assert(geminiHtml.includes('<option value="gemini" selected="">Gemini</option>'), 'Pool select must use canonical pool name, not generic server displayName');
+assert(geminiHtml.includes('<option value="claude">Claude / GPT</option>'));
+assert(!geminiHtml.includes('value="argon"'), 'Removed Argon pool must not appear');
+assert(geminiHtml.includes('距离重置'));
+assert(!geminiHtml.includes('重置时间'), 'Duplicate resetTime row must be omitted');
 const claudeHtml = render('context', { ...empty, quota }, { selectedPool: 'claude' });
 assert(claudeHtml.includes('20%'));
 for (const remainingFraction of [undefined, null, NaN, -0.1, 1.1]) {
@@ -120,6 +146,7 @@ const collapsedTokenHtml = render('tokens', { ...empty, stats }, { tokenDrawerOp
 assert(collapsedTokenHtml.includes('今日'));
 assert(collapsedTokenHtml.includes('近 30 天'));
 assert(collapsedTokenHtml.includes('900'));
+assert(!collapsedTokenHtml.includes('data-scope="shared"'), 'Standalone IDE mode must not show shared scope note');
 assert.equal((collapsedTokenHtml.match(/data-range=/g) || []).length, 0, 'Drawer should be collapsed initially');
 
 const tokenHtml = render('tokens', { ...empty, stats }, { tokenDrawerOpen: true });
@@ -128,7 +155,22 @@ for (const [range, total] of [['today', '300'], ['7d', '600'], ['30d', '900']]) 
   const row = tokenHtml.match(new RegExp(`<tr data-range="${range}">(.*?)</tr>`))[1];
   assert(row.includes(`>${total}</td>`));
 }
+assert(tokenHtml.includes('全部 IDE 项目与会话'));
 assert(tokenHtml.includes('思考已包含在输出内'));
+
+const sharedCollapsedZh = render('tokens', { ...empty, stats, dataScope: 'shared' }, { tokenDrawerOpen: false, lang: 'zh' });
+assert(sharedCollapsedZh.includes('今日 / 近 30 天汇总含 IDE 与桌面端共享数据（Hub 模式）'));
+const sharedExpandedZh = render('tokens', { ...empty, stats, dataScope: 'shared' }, { tokenDrawerOpen: true, lang: 'zh' });
+assert(sharedExpandedZh.includes('Antigravity 共享汇总（IDE + 桌面端）'));
+assert(!sharedExpandedZh.includes('全部 IDE 项目与会话'));
+
+const sharedCollapsedEn = render('tokens', { ...empty, stats, dataScope: 'shared' }, { tokenDrawerOpen: false, lang: 'en' });
+assert(sharedCollapsedEn.includes('Today &amp; 30d totals include shared IDE + Desktop history (Hub mode)'));
+const sharedExpandedEn = render('tokens', { ...empty, stats, dataScope: 'shared' }, { tokenDrawerOpen: true, lang: 'en' });
+assert(sharedExpandedEn.includes('Shared Antigravity totals (IDE + Desktop)'));
+const ideExpandedEn = render('tokens', { ...empty, stats, dataScope: 'ide' }, { tokenDrawerOpen: true, lang: 'en' });
+assert(ideExpandedEn.includes('All IDE projects &amp; sessions'));
+assert(!ideExpandedEn.includes('data-scope="shared"'));
 delete stats.activity.dailyStats[toLocalDateKey()].cacheReadTokens;
 assert.equal((render('tokens', { ...empty, stats }, { tokenDrawerOpen: true }).match(/title="分项不可用">—/g) || []).length, 12);
 console.log('PASS: token card KPIs, three local calendar ranges, and missing breakdowns');

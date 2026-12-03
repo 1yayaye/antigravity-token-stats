@@ -3,14 +3,23 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { DatabaseSync } = require('node:sqlite');
 const { pathToFileURL } = require('node:url');
+const ts = require('typescript');
 const contract = require('../../../src/injection-contract.cjs');
+const { computeStats, readSingleSession, resolveVerifiedContextLimit } = require('../../../scripts/aggregate-stats.cjs');
+
+require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, filename);
+const { parseHostQuotaPayload } = require('../src/quota-service.ts');
 
 const source = fs.readFileSync(path.join(__dirname, '../scripts/loader.cjs'), 'utf8');
 const loaderDir = path.resolve('fixture-app/out/antitoken');
 const workbenchUrl = pathToFileURL(path.resolve(loaderDir, '../vs/code/electron-browser/workbench/workbench.html')).href;
 const home = path.join(os.tmpdir(), 'antitoken-loader-test-home');
 const ideDataDir = path.join(home, '.gemini', 'antigravity-ide');
+const sharedDataDir = path.join(home, '.gemini', 'antigravity');
 const current = { promptTokens: 1200, compactionLimit: 256000 };
 const recent = { promptTokens: 9000, isRunning: true, lastActivityAt: '2099-01-01T00:00:00Z' };
 const testCases = [];
@@ -61,7 +70,7 @@ function contents(windowId, frames = [], url = workbenchUrl) {
 function loader(options = {}) {
   const sender = contents(1, options.frames || [chatFrame()]);
   const allContents = [sender, ...(options.otherContents || [])];
-  const calls = { aggregate: [], single: [], quota: [], resolveProxy: [] };
+  const calls = { aggregate: [], single: [], title: [], quota: [], resolveProxy: [] };
   const stats = options.stats || { sessions: { 'current-chat': current, 'recent-other-chat': recent } };
   const env = { ...options.env };
   let sync;
@@ -74,8 +83,11 @@ function loader(options = {}) {
     }
     return '/* mocked UI bundle */';
   };
+  const existingPaths = options.existingPaths instanceof Set
+    ? options.existingPaths
+    : new Set(options.existingPaths || [ideDataDir, path.join(ideDataDir, 'conversations')]);
   const dependencies = {
-    'node:fs': { readFileSync: readFile },
+    'node:fs': { readFileSync: readFile, existsSync: target => existingPaths.has(target) },
     'node:path': path,
     'node:os': { homedir: () => home },
     'jsonc-parser': {
@@ -104,14 +116,24 @@ function loader(options = {}) {
     },
     './injection-contract.cjs': contract,
     './aggregate-stats.cjs': {
-      computeStats(...args) { calls.aggregate.push(args); return stats; },
+      computeStats(...args) {
+        calls.aggregate.push(args);
+        if (typeof options.computeStats === 'function') return options.computeStats(...args);
+        return stats;
+      },
       readSingleSession(...args) {
         calls.single.push(args);
         if (options.singleError) throw new Error('busy session DB');
         return options.single || null;
       },
+      readSessionTitle(...args) {
+        calls.title.push(args);
+        return options.titles?.[args[0]] ?? null;
+      },
+      resolveVerifiedContextLimit,
     },
     './quota-service.cjs': {
+      parseHostQuotaPayload: options.parseHostQuotaPayload || parseHostQuotaPayload,
       async fetchLiveQuota(...args) {
         calls.quota.push(args);
         if (typeof options.quotaPromise === 'function') return options.quotaPromise(...args);
@@ -121,8 +143,9 @@ function loader(options = {}) {
       },
     },
   };
+  const nowFn = typeof options.now === 'function' ? options.now : () => 10000;
   const context = vm.createContext({
-    __dirname: loaderDir, URL, Date: { now: () => 10000 }, console: { warn() {} },
+    __dirname: loaderDir, URL, Date: { now: nowFn }, console: { warn() {} },
     process: { env }, setTimeout, clearTimeout,
     require(name) { assert(Object.hasOwn(dependencies, name), `Unexpected dependency: ${name}`); return dependencies[name]; },
   });
@@ -418,6 +441,383 @@ test('IPC_IDE_SYNC honors explicit forceQuota=true and sanitizes invalid options
   const [res1, res2] = await Promise.all([forceClick1, forceClick2]);
   assert.equal(res1.quota?.capturedAt, '2026-11-16T00:02:00Z');
   assert.equal(res2.quota?.capturedAt, '2026-11-16T00:02:00Z');
+});
+
+test('verified contextLimit resolves known models and compaction step-up, keeping unknown models null', async () => {
+  const neonHost = loader({
+    stats: { sessions: { 'current-chat': { promptTokens: 1200, modelName: 'gemini-4-neon', compactionLimit: 512000 } } },
+  });
+  assert.equal((await neonHost.sync()).contextLimit, 512000);
+
+  const sonnetHost = loader({
+    stats: { sessions: { 'current-chat': { promptTokens: 1200, modelName: 'claude-sonnet-5-5', compactionLimit: 256000 } } },
+  });
+  assert.equal((await sonnetHost.sync()).contextLimit, 256000);
+
+  const steppedHost = loader({
+    stats: {
+      sessions: {
+        'current-chat': { promptTokens: 120000, observedCompactionTokens: 540000, modelName: 'gemini-4-neon' },
+      },
+    },
+  });
+  assert.equal((await steppedHost.sync()).contextLimit, 1000000);
+
+  const unknownHost = loader({
+    stats: { sessions: { 'current-chat': { promptTokens: 1200, modelName: 'Recorded model', compactionLimit: 256000 } } },
+  });
+  assert.equal((await unknownHost.sync()).contextLimit, null);
+});
+
+test('quota.modelContextLimits overrides defaults and resolves custom models', async () => {
+  const host = loader({
+    stats: { sessions: { 'current-chat': { promptTokens: 1200, modelName: 'custom-ide-model' } } },
+    quotaResult: {
+      capturedAt: '2026-11-16T00:00:00Z',
+      modelContextLimits: { 'custom-ide-model': 640000, 'gemini-4-neon': 1024000 },
+    },
+  });
+  assert.equal((await host.sync()).contextLimit, 640000);
+
+  const overrideHost = loader({
+    stats: { sessions: { 'current-chat': { promptTokens: 1200, modelName: 'gemini-4-neon' } } },
+    quotaResult: {
+      capturedAt: '2026-11-16T00:00:00Z',
+      modelContextLimits: { 'gemini-4-neon': 1024000 },
+    },
+  });
+  assert.equal((await overrideHost.sync()).contextLimit, 1024000);
+});
+
+test('Neon to Sonnet SQLite history yields 256K and 50% through aggregate and single-session IDE sync', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'antitoken-ide-model-switch-'));
+  const previousCacheFlag = process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE;
+  process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE = '1';
+  try {
+    fs.mkdirSync(path.join(dir, 'conversations'));
+    const db = new DatabaseSync(path.join(dir, 'conversations', 'current-chat.db'));
+    try {
+      db.exec('CREATE TABLE gen_metadata (idx INTEGER, data BLOB); CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_payload BLOB, metadata BLOB);');
+      const varint = value => {
+        const bytes = [];
+        do { bytes.push((value % 128) | (value >= 128 ? 128 : 0)); value = Math.floor(value / 128); } while (value);
+        return Buffer.from(bytes);
+      };
+      for (const [index, modelName, input] of [[0, 'gemini-4-neon', 700000], [1, 'claude-sonnet-5-5', 128000]]) {
+        const usage = Buffer.concat([Buffer.from([0x10]), varint(input), Buffer.from([0x18, 100])]);
+        const model = Buffer.from(modelName);
+        const message = Buffer.concat([Buffer.from([0x22, usage.length]), usage, Buffer.from([0x9a, 0x01, model.length]), model]);
+        db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(index, Buffer.concat([Buffer.from([0x0a, message.length]), message]));
+      }
+    } finally {
+      db.close();
+    }
+    const realStats = computeStats(true, dir);
+    const realSession = readSingleSession('current-chat', dir);
+    for (const stats of [realStats, { sessions: {} }]) {
+      for (const quotaResult of [null, {
+        capturedAt: '2026-11-24T00:00:00Z', modelContextLimits: { 'claude-sonnet-5-5': 256000 },
+      }]) {
+        const host = loader({ stats, single: realSession, quotaResult });
+        const result = await host.sync(undefined, { forceQuota: true });
+        assert.equal(result.contextLimit, 256000);
+        assert.equal(result.session.promptTokens, 128000);
+        assert.equal(result.session.observedCompactionTokens, null);
+        assert.equal(result.session.telemetry.context.usedPct, 50);
+        assert.equal(result.session.totalTokens, 828200);
+      }
+    }
+  } finally {
+    if (previousCacheFlag === undefined) delete process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE;
+    else process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE = previousCacheFlag;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sessionTitle uses session.title, falls back to readSessionTitle, and stays null when chat is unrecognized', async () => {
+  const direct = loader({
+    stats: { sessions: { 'current-chat': { ...current, title: '  From Summary  ' } } },
+    titles: { 'current-chat': 'Fallback Title' },
+  });
+  assert.equal((await direct.sync()).sessionTitle, 'From Summary');
+  assert.deepEqual(direct.calls.title, []);
+
+  const fallback = loader({
+    stats: { sessions: { 'current-chat': current } },
+    titles: { 'current-chat': 'Fallback Title' },
+  });
+  assert.equal((await fallback.sync()).sessionTitle, 'Fallback Title');
+  assert.deepEqual(fallback.calls.title, [['current-chat', ideDataDir]]);
+
+  const emptySession = loader({
+    stats: { sessions: {} },
+    titles: { 'current-chat': 'Title Before First DB' },
+  });
+  const emptyRes = await emptySession.sync();
+  assert.equal(emptyRes.session, null);
+  assert.equal(emptyRes.sessionTitle, 'Title Before First DB');
+  assert.equal(emptyRes.contextLimit, null);
+
+  const unrecognized = loader({
+    frames: [],
+    titles: { 'current-chat': 'Must Not Leak' },
+  });
+  const unrecognizedRes = await unrecognized.sync();
+  assert.equal(unrecognizedRes.activeSessionId, null);
+  assert.equal(unrecognizedRes.sessionTitle, null);
+  assert.deepEqual(unrecognized.calls.title, []);
+});
+
+test('data root stays on standalone IDE directory when it has its own session store', async () => {
+  const host = loader({
+    existingPaths: [
+      ideDataDir,
+      path.join(ideDataDir, 'conversations'),
+      sharedDataDir,
+      path.join(sharedDataDir, 'conversations'),
+    ],
+  });
+  const result = await host.sync();
+  assert.equal(result.dataScope, 'ide');
+  assert.deepEqual(host.calls.aggregate, [[true, ideDataDir]]);
+});
+
+test('hub migration marker switches data root to shared directory across all readers', async () => {
+  const host = loader({
+    existingPaths: [
+      ideDataDir,
+      path.join(ideDataDir, '.ide_migration'),
+      sharedDataDir,
+      path.join(sharedDataDir, 'conversations'),
+    ],
+    stats: { sessions: {} },
+    single: current,
+    titles: { 'current-chat': 'Shared Chat' },
+  });
+  const result = await host.sync();
+  assert.equal(result.dataScope, 'shared');
+  assert.equal(result.session, current);
+  assert.equal(result.sessionTitle, 'Shared Chat');
+  assert.deepEqual(host.calls.aggregate, [[true, sharedDataDir]]);
+  assert.deepEqual(host.calls.single, [['current-chat', sharedDataDir]]);
+  assert.deepEqual(host.calls.title, [['current-chat', sharedDataDir]]);
+});
+
+test('absent IDE directory falls back to shared directory when summary DB exists', async () => {
+  const host = loader({
+    existingPaths: [
+      sharedDataDir,
+      path.join(sharedDataDir, 'conversation_summaries.db'),
+    ],
+  });
+  const result = await host.sync();
+  assert.equal(result.dataScope, 'shared');
+  assert.deepEqual(host.calls.aggregate, [[true, sharedDataDir]]);
+});
+
+test('empty IDE directory without migration marker does not read shared directory', async () => {
+  const host = loader({
+    existingPaths: [
+      ideDataDir,
+      sharedDataDir,
+      path.join(sharedDataDir, 'conversations'),
+    ],
+  });
+  const result = await host.sync();
+  assert.equal(result.dataScope, 'ide');
+  assert.deepEqual(host.calls.aggregate, [[true, ideDataDir]]);
+});
+
+test('switching data root bypasses the 2-second scan throttle immediately', async () => {
+  const existingPaths = new Set([
+    ideDataDir,
+    path.join(ideDataDir, 'conversations'),
+    sharedDataDir,
+    path.join(sharedDataDir, 'conversations'),
+  ]);
+  const host = loader({ existingPaths });
+  assert.equal((await host.sync()).dataScope, 'ide');
+  assert.deepEqual(host.calls.aggregate, [[true, ideDataDir]]);
+
+  // Same root within 2s stays throttled.
+  await host.sync();
+  assert.equal(host.calls.aggregate.length, 1);
+
+  // Migrating to Hub mode switches root and triggers an immediate rescan.
+  existingPaths.delete(path.join(ideDataDir, 'conversations'));
+  existingPaths.add(path.join(ideDataDir, '.ide_migration'));
+  assert.equal((await host.sync()).dataScope, 'shared');
+  assert.deepEqual(host.calls.aggregate, [[true, ideDataDir], [true, sharedDataDir]]);
+});
+
+test('failed scan after data root switch clears stale stats and retries immediately', async () => {
+  const existingPaths = new Set([
+    ideDataDir,
+    path.join(ideDataDir, 'conversations'),
+    sharedDataDir,
+    path.join(sharedDataDir, 'conversations'),
+  ]);
+  const ideStats = { sessions: { 'current-chat': { ...current, promptTokens: 111 } } };
+  const sharedStats = { sessions: { 'current-chat': { ...current, promptTokens: 222 } } };
+  const sharedSingle = { ...current, promptTokens: 333 };
+  let failSharedOnce = true;
+  const host = loader({
+    existingPaths,
+    single: sharedSingle,
+    computeStats(_full, dir) {
+      if (dir === ideDataDir) return ideStats;
+      if (failSharedOnce) {
+        failSharedOnce = false;
+        throw new Error('busy shared db');
+      }
+      return sharedStats;
+    },
+  });
+
+  const first = await host.sync();
+  assert.equal(first.dataScope, 'ide');
+  assert.equal(first.stats, ideStats);
+
+  // Switch to Hub shared mode; first scan fails.
+  existingPaths.delete(path.join(ideDataDir, 'conversations'));
+  existingPaths.add(path.join(ideDataDir, '.ide_migration'));
+  const failedSwitch = await host.sync();
+  assert.equal(failedSwitch.dataScope, 'shared');
+  assert.equal(failedSwitch.error, 'stats_read_failed');
+  assert.equal(failedSwitch.stats, null, 'stale stats from previous root must be cleared on root switch');
+  assert.equal(failedSwitch.session, sharedSingle, 'active session lookup must read from the new root instead of stale stats');
+  assert.deepEqual(host.calls.single, [['current-chat', sharedDataDir]]);
+
+  // Immediate next sync within 2s must retry instead of staying throttled on the failed switch.
+  const recovered = await host.sync();
+  assert.equal(recovered.dataScope, 'shared');
+  assert.equal(recovered.error, null);
+  assert.equal(recovered.stats, sharedStats);
+  assert.deepEqual(host.calls.aggregate, [[true, ideDataDir], [true, sharedDataDir], [true, sharedDataDir]]);
+});
+
+test('Hub loopback chat frame quota resolves weekly buckets, tier, and live contextLimit with 60s TTL and force bypass', async () => {
+  let rpcCount = 0;
+  let lastForce = null;
+  let clock = 100_000;
+  const rootEl = {
+    __reactFiber$1: {
+      memoizedProps: {
+        services: {
+          core: {
+            cloudCodeService: {
+              async retrieveUserQuotaSummary(force) {
+                rpcCount++;
+                lastForce = force;
+                return {
+                  response: {
+                    groups: [
+                      {
+                        displayName: 'Gemini',
+                        buckets: [{
+                          bucketId: 'gemini_weekly',
+                          displayName: 'Weekly Limit Remaining',
+                          remaining: { case: 'remainingFraction', value: 0.8 },
+                          resetTime: { seconds: 1890000000n, nanos: 0 },
+                        }],
+                      },
+                      {
+                        displayName: 'Claude & GPT',
+                        buckets: [{
+                          bucketId: '3p_weekly',
+                          displayName: 'Weekly Limit Remaining',
+                          remainingFraction: 0.6,
+                          resetTime: '2026-11-30T00:00:00Z',
+                        }],
+                      },
+                    ],
+                  },
+                };
+              },
+            },
+            authService: {
+              _lsClient: {
+                async getUserStatus() {
+                  return {
+                    userStatus: {
+                      email: 'dev@example.com',
+                      userTier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+                      cascadeModelConfigData: {
+                        clientModelConfigs: [
+                          { modelId: 'custom-hub-model', contextWindow: 768000 },
+                          { modelId: 'bad-model', contextWindow: 500 },
+                        ],
+                      },
+                    },
+                  };
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  const jetskiContext = vm.createContext({
+    document: { querySelector: sel => (sel === '#root, #app' ? rootEl : null), body: null },
+  });
+  const loopbackFrame = {
+    url: 'http://127.0.0.1:43210/c/current-chat',
+    executeJavaScript: async code => vm.runInContext(code, jetskiContext, { timeout: 100 }),
+  };
+  let externalEvaluated = false;
+  const externalFrame = {
+    url: 'https://attacker.invalid/c/current-chat',
+    executeJavaScript: async code => {
+      if (code.includes('readFrameQuota')) externalEvaluated = true;
+      return null;
+    },
+  };
+  const host = loader({
+    frames: [chatFrame(), externalFrame, loopbackFrame],
+    stats: { sessions: { 'current-chat': { promptTokens: 1200, modelName: 'custom-hub-model' } } },
+    now: () => clock,
+  });
+
+  // First sync starts background quota fetch; forceQuota awaits and surfaces result immediately.
+  const first = await host.sync(undefined, { forceQuota: true });
+  assert.equal(externalEvaluated, false, 'non-loopback frames must never be queried for quota');
+  assert.equal(rpcCount, 1);
+  assert.equal(lastForce, true);
+  assert.deepEqual(host.calls.quota, [], 'OAuth fetchLiveQuota must be skipped when Hub frame quota succeeds');
+  assert.equal(first.quota?.weeklyGemini?.remainingFraction, 0.8);
+  assert.equal(first.quota?.weeklyGemini?.resetTime, new Date(1890000000 * 1000).toISOString(), 'BigInt protobuf resetTime.seconds must serialize to ISO string across executeJavaScript');
+  assert.equal(first.quota?.weeklyClaude?.remainingFraction, 0.6);
+  assert.equal(first.quota?.detectedAccountTier?.tier, 'pro');
+  assert.deepEqual(first.quota?.modelContextLimits, { 'custom-hub-model': 768000 });
+  assert.equal(first.contextLimit, 768000, 'live modelContextLimits from Hub frame must flow into contextLimit');
+
+  // Within 60s TTL, non-forced poll must reuse cached frame quota without re-invoking RPC.
+  clock += 10_000;
+  await host.sync();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rpcCount, 1, 'cached Hub frame quota must not re-run RPC inside 60s TTL');
+
+  // Explicit forceQuota:true bypasses 60s TTL.
+  await host.sync(undefined, { forceQuota: true });
+  assert.equal(rpcCount, 2, 'forceQuota:true must bypass 60s frame quota TTL');
+});
+
+test('missing cloudCodeService in Hub loopback frame falls back cleanly to OAuth fetchLiveQuota', async () => {
+  const emptyContext = vm.createContext({
+    document: { querySelector: () => ({}), body: null },
+  });
+  const emptyLoopback = {
+    url: 'http://127.0.0.1:43210/c/current-chat',
+    executeJavaScript: async code => vm.runInContext(code, emptyContext, { timeout: 100 }),
+  };
+  const host = loader({
+    frames: [chatFrame(), emptyLoopback],
+    quotaResult: { capturedAt: '2026-11-23T00:00:00Z', weeklyGemini: { remainingFraction: 0.5, usedFraction: 0.5, displayName: 'Gemini', bucketId: 'gemini', resetTime: null } },
+  });
+  const result = await host.sync(undefined, { forceQuota: true });
+  assert.deepEqual(host.calls.quota, [[true]]);
+  assert.equal(result.quota?.weeklyGemini?.remainingFraction, 0.5);
 });
 
 (async () => {

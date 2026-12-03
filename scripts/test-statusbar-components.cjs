@@ -53,7 +53,6 @@ assert.strictEqual(formatCompactTokens(3762690), '3.8M');
 console.log('PASS: formatCompactTokens correctly scales <1K, <100K, >=100K, >=1M');
 
 assert.strictEqual(resolveModelContextLimit('Gemini 4 Hydrogen Medium'), 512000);
-assert.strictEqual(resolveModelContextLimit('Orchestrator (Argon)'), 512000);
 assert.strictEqual(resolveModelContextLimit('Orchestrator (Carbon)'), 512000);
 assert.strictEqual(resolveModelContextLimit('orchestrator-carbon'), 512000);
 assert.strictEqual(resolveModelContextLimit('gemini-pro-orchestrator-g1-pro'), 512000);
@@ -420,7 +419,32 @@ console.log('\n--- Test 3: StatusBar Component Rendering ---');
     setStatusBarDisplayMode('detailed');
     assert.strictEqual(store.get(STATUSBAR_DISPLAY_MODE_STORAGE_KEY), 'detailed', 'setStatusBarDisplayMode must persist detailed mode back to localStorage');
     assert.strictEqual(getStatusBarDisplayMode(), 'detailed');
-    console.log('PASS: StatusBar detailed/standard/compact mode rendering and localStorage persistence verified');
+
+    // Host preferences global (preferences.json via main process) takes precedence over localStorage
+    const { WINDOW_PREFS, WINDOW_SYNC_BRIDGE } = require('../src/injection-contract.cjs');
+    const prevWindow = global.window;
+    const syncCalls = [];
+    global.window = {
+      [WINDOW_PREFS]: { statusBarDisplayMode: 'compact' },
+      [WINDOW_SYNC_BRIDGE]: {
+        requestSync: (payload) => {
+          syncCalls.push(payload);
+          return Promise.resolve({ success: true });
+        },
+      },
+    };
+    try {
+      store.set(STATUSBAR_DISPLAY_MODE_STORAGE_KEY, 'detailed');
+      assert.strictEqual(getStatusBarDisplayMode(), 'compact', 'Host WINDOW_PREFS must override localStorage');
+      setStatusBarDisplayMode('standard');
+      assert.strictEqual(global.window[WINDOW_PREFS].statusBarDisplayMode, 'standard', 'setStatusBarDisplayMode must update WINDOW_PREFS immediately');
+      assert.deepStrictEqual(syncCalls, [{ action: 'set-ui-pref', key: 'statusBarDisplayMode', value: 'standard' }], 'setStatusBarDisplayMode must invoke WINDOW_SYNC_BRIDGE');
+    } finally {
+      if (prevWindow === undefined) delete global.window;
+      else global.window = prevWindow;
+    }
+
+    console.log('PASS: StatusBar detailed/standard/compact mode rendering and localStorage + host prefs persistence verified');
   } finally {
     if (prevStorage === undefined) delete global.localStorage;
     else global.localStorage = prevStorage;

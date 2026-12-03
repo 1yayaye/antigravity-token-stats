@@ -113,4 +113,29 @@ namespace AntiTokenSetup.Models
         public bool ProxyRemoved { get; set; }
         public string Message { get; set; } = "";
     }
+
+    public sealed class InstallerPreferences
+    {
+        public bool ZhPack { get; set; }
+        public bool StatusBar { get; set; }
+        public bool EnableProxy { get; set; }
+        public string ProxyHost { get; set; } = "127.0.0.1";
+        public int ProxyPort { get; set; } = 7890;
+        public string ProxyType { get; set; } = "socks5";
+        public bool LaunchAfter { get; set; } = true;
+        public string LastInstallDir { get; set; } = "";
+    }
+
+    public sealed class InstallerCheckboxState
+    {
+        public bool ZhPack { get; set; }
+        public bool StatusBar { get; set; }
+        public bool EnableProxy { get; set; }
+        public string ProxyHost { get; set; } = "127.0.0.1";
+        public int ProxyPort { get; set; }
+        public string ProxyType { get; set; } = "socks5";
+        public bool LaunchAfter { get; set; } = true;
+        public bool RestoredFromSaved { get; set; }
+        public bool DetectedFromDisk { get; set; }
+    }
 }

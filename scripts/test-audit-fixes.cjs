@@ -833,3 +833,165 @@ function encodeFieldVarint(fieldNum, value) {
     delete require.cache[require.resolve(loaderPath)];
   }
 }
+
+// 19. resolveModelContextLimit respects authoritative host liveLimits without stepping up
+{
+  const ts = require('typescript');
+  const prevTs = require.extensions['.ts'];
+  require.extensions['.ts'] = (mod, filename) => {
+    const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText;
+    mod._compile(compiled, filename);
+  };
+  try {
+    const tfPath = require.resolve('../src/utils/telemetry-format.ts');
+    delete require.cache[tfPath];
+    const { resolveModelContextLimit } = require(tfPath);
+    assert.strictEqual(
+      resolveModelContextLimit('Gemini 3.1 Pro', 300000, { 'gemini-3.1-pro': 256000 }),
+      256000,
+      'Authoritative liveLimit must not be stepped up when usedTokens exceeds it'
+    );
+    assert.strictEqual(
+      resolveModelContextLimit('Gemini 3.1 Pro', 300000),
+      512000,
+      'Inferred fallback limit still steps up when no liveLimit is present'
+    );
+    console.log('PASS: resolveModelContextLimit respects authoritative host liveLimits');
+  } finally {
+    if (prevTs) require.extensions['.ts'] = prevTs;
+    else delete require.extensions['.ts'];
+  }
+}
+
+// 20. computeStats preserves SQLite tasks and active days when transcript is trimmed or empty
+{
+  const { DatabaseSync } = require('node:sqlite');
+  const { computeStats } = require('./aggregate-stats.cjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-trimmed-transcript-'));
+  const prevDataDir = process.env.ANTIGRAVITY_DATA_DIR;
+  const prevDisableCache = process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE;
+
+  const encodeVarint = (n) => {
+    let v = BigInt(n);
+    const out = [];
+    while (v > 0x7fn) { out.push(Number(v & 0x7fn) | 0x80); v >>= 7n; }
+    out.push(Number(v));
+    return Buffer.from(out);
+  };
+  const encodeLenField = (tagNum, payload) => Buffer.concat([encodeVarint((tagNum << 3) | 2), encodeVarint(payload.length), payload]);
+  const makeStepMeta = (unixSec) => encodeLenField(1, Buffer.concat([Buffer.from([0x08]), encodeVarint(unixSec)]));
+  const makeGenMeta = (input, output) => {
+    const usage = Buffer.concat([
+      Buffer.from([0x10]), encodeVarint(input),
+      Buffer.from([0x18]), encodeVarint(output),
+    ]);
+    return encodeLenField(1, encodeLenField(2, usage));
+  };
+
+  try {
+    const convDir = path.join(tmpDir, 'conversations');
+    const logDir = path.join(tmpDir, 'brain', 'sess-trim', '.system_generated', 'logs');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(logDir, { recursive: true });
+
+    const db = new DatabaseSync(path.join(convDir, 'sess-trim.db'));
+    db.exec(`
+      CREATE TABLE steps (idx INTEGER, step_type INTEGER, metadata BLOB, step_payload BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER, data BLOB);
+    `);
+    const day1Sec = Math.floor(new Date('2026-10-01T10:00:00Z').getTime() / 1000);
+    const day2Sec = Math.floor(new Date('2026-10-02T10:00:00Z').getTime() / 1000);
+    const insStep = db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)');
+    insStep.run(1, 14, makeStepMeta(day1Sec), Buffer.alloc(0));
+    insStep.run(2, 15, makeStepMeta(day1Sec + 5), Buffer.alloc(0));
+    insStep.run(3, 14, makeStepMeta(day2Sec), Buffer.alloc(0));
+    insStep.run(4, 15, makeStepMeta(day2Sec + 5), Buffer.alloc(0));
+    const insGen = db.prepare('INSERT INTO gen_metadata VALUES (?, ?)');
+    insGen.run(1, makeGenMeta(100, 20));
+    insGen.run(2, makeGenMeta(100, 20));
+    db.close();
+
+    process.env.ANTIGRAVITY_DATA_DIR = tmpDir;
+    process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE = '1';
+
+    const transcriptPath = path.join(logDir, 'transcript.jsonl');
+    const baseline = computeStats(true);
+    assert.strictEqual(baseline.activity.totalTasks, 2);
+    assert.strictEqual(baseline.activity.activeDaysCount, 2);
+
+    // Tail-only trimmed transcript
+    fs.writeFileSync(transcriptPath, `${JSON.stringify({ type: 'USER_INPUT', created_at: '2026-10-02T10:00:00Z' })}\n`);
+    const trimmed = computeStats(true);
+    assert.strictEqual(trimmed.activity.totalTasks, 2, 'Trimmed transcript must not drop earlier SQLite tasks');
+    assert.strictEqual(trimmed.activity.activeDaysCount, 2, 'Trimmed transcript must not drop earlier active days');
+
+    // Empty transcript
+    fs.writeFileSync(transcriptPath, '');
+    const empty = computeStats(true);
+    assert.strictEqual(empty.activity.totalTasks, 2, 'Empty transcript must still preserve SQLite tasks');
+    assert.strictEqual(empty.activity.activeDaysCount, 2, 'Empty transcript must still preserve active days');
+    console.log('PASS: computeStats preserves SQLite tasks and active days for trimmed/empty transcripts');
+  } finally {
+    if (prevDataDir === undefined) delete process.env.ANTIGRAVITY_DATA_DIR;
+    else process.env.ANTIGRAVITY_DATA_DIR = prevDataDir;
+    if (prevDisableCache === undefined) delete process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE;
+    else process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE = prevDisableCache;
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+// 21. unpatch restores .unpacked before committing app.asar so failed directory replace retries cleanly
+{
+  const contract = require('../src/injection-contract.cjs');
+  const pathsPath = require.resolve('../hosts/antigravity/scripts/paths.cjs');
+  const unpatchPath = require.resolve('../hosts/antigravity/scripts/unpatch-antigravity.cjs');
+  const origPaths = require(pathsPath);
+  const tmpRes = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-unpatch-order-'));
+  let failOnce = true;
+
+  try {
+    const asarPath = path.join(tmpRes, 'app.asar');
+    const backupPath = path.join(tmpRes, 'app.asar.backup');
+    fs.writeFileSync(asarPath, `patched-${contract.MARKER_MAIN_HOOK}`);
+    fs.writeFileSync(backupPath, 'factory-asar');
+    fs.mkdirSync(`${asarPath}.unpacked`, { recursive: true });
+    fs.writeFileSync(path.join(`${asarPath}.unpacked`, 'state.txt'), 'patched-dir');
+    fs.mkdirSync(`${backupPath}.unpacked`, { recursive: true });
+    fs.writeFileSync(path.join(`${backupPath}.unpacked`, 'state.txt'), 'factory-dir');
+
+    require.cache[pathsPath].exports = {
+      ...origPaths,
+      safeReplaceDirectory(src, dst) {
+        if (failOnce) {
+          failOnce = false;
+          const err = new Error('directory locked');
+          err.code = 'EBUSY';
+          throw err;
+        }
+        return origPaths.safeReplaceDirectory(src, dst);
+      },
+    };
+    delete require.cache[unpatchPath];
+    const { unpatch } = require(unpatchPath);
+
+    assert.throws(
+      () => unpatch({ resourcesDir: tmpRes, skipProcessCheck: true, skipDevRedirect: true, withProxy: false, silent: true }),
+      /currently running/
+    );
+    // app.asar must still contain the patch marker so a retry won't falsely report pristine
+    assert.ok(fs.readFileSync(asarPath, 'utf8').includes(contract.MARKER_MAIN_HOOK));
+
+    const retry = unpatch({ resourcesDir: tmpRes, skipProcessCheck: true, skipDevRedirect: true, withProxy: false, silent: true });
+    assert.strictEqual(retry.restored, true);
+    assert.strictEqual(retry.pristine, true);
+    assert.strictEqual(fs.readFileSync(asarPath, 'utf8'), 'factory-asar');
+    assert.strictEqual(fs.readFileSync(path.join(`${asarPath}.unpacked`, 'state.txt'), 'utf8'), 'factory-dir');
+    console.log('PASS: unpatch retries cleanly after .unpacked EBUSY without falsely reporting pristine');
+  } finally {
+    require.cache[pathsPath].exports = origPaths;
+    delete require.cache[unpatchPath];
+    try { fs.rmSync(tmpRes, { recursive: true, force: true }); } catch {}
+  }
+}

@@ -3,19 +3,41 @@ const path = require('node:path');
 const os = require('node:os');
 const { app, webContents, ipcMain, BrowserWindow, session } = require('electron');
 const contract = require('./injection-contract.cjs');
-const { computeStats, readSingleSession } = require('./aggregate-stats.cjs');
-const { fetchLiveQuota } = require('./quota-service.cjs');
+const { computeStats, readSingleSession, readSessionTitle, resolveVerifiedContextLimit } = require('./aggregate-stats.cjs');
+const { fetchLiveQuota, parseHostQuotaPayload } = require('./quota-service.cjs');
 
-const dataDir = path.join(os.homedir(), '.gemini', 'antigravity-ide');
+const ideDataDir = path.join(os.homedir(), '.gemini', 'antigravity-ide');
+const sharedDataDir = path.join(os.homedir(), '.gemini', 'antigravity');
 const workbenchPath = path.resolve(__dirname, '..', 'vs/code/electron-browser/workbench/workbench.html').replace(/\\/g, '/').toLowerCase();
 const PROXY_PROBE_URL = 'https://oauth2.googleapis.com/token';
 const LOCAL_NO_PROXY = 'localhost,127.0.0.1,::1';
+const FRAME_QUOTA_TTL_MS = 60_000;
 let stats = null;
 let quota = null;
 let lastScan = 0;
+let lastDataDir = null;
+let lastFrameQuota = null;
+let lastFrameQuotaAt = 0;
 let quotaInFlight = null;
 let quotaInFlightForced = false;
 const attached = new WeakSet();
+
+function hasSessionStore(dir) {
+  return fs.existsSync(path.join(dir, 'conversations'))
+    || fs.existsSync(path.join(dir, 'conversation_summaries.db'));
+}
+
+function resolveIdeDataRoot() {
+  if (hasSessionStore(ideDataDir)) {
+    return { dataDir: ideDataDir, dataScope: 'ide' };
+  }
+  const hubMigratedOrAbsent = fs.existsSync(path.join(ideDataDir, '.ide_migration'))
+    || !fs.existsSync(ideDataDir);
+  if (hubMigratedOrAbsent && hasSessionStore(sharedDataDir)) {
+    return { dataDir: sharedDataDir, dataScope: 'shared' };
+  }
+  return { dataDir: ideDataDir, dataScope: 'ide' };
+}
 
 // The native Go backend dials Google directly and hangs when only the system
 // proxy is enabled (no env vars, no http.proxy setting). These helpers inherit
@@ -129,16 +151,192 @@ function observeChat(config) {
   return { id: state.id, visible: !document.hidden && bounds.width > 0 && bounds.height > 0 };
 }
 
-async function activeSession(contents) {
+function windowFrames(contents) {
   let owner;
-  try { owner = BrowserWindow.fromWebContents(contents); } catch { return null; }
-  if (!owner) return null;
-  const frames = webContents.getAllWebContents().flatMap(candidate => {
+  try { owner = BrowserWindow.fromWebContents(contents); } catch { return []; }
+  if (!owner) return [];
+  return webContents.getAllWebContents().flatMap(candidate => {
     try {
       return !candidate.isDestroyed() && candidate.getOwnerBrowserWindow()?.id === owner.id
         ? candidate.mainFrame.framesInSubtree : [];
     } catch { return []; }
   });
+}
+
+function isLoopbackHttpUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]');
+  } catch { return false; }
+}
+
+// Runs inside the embedded Hub Jetski chat frame to read quota via its own authenticated services.
+async function readFrameQuota(force) {
+  const root = document.querySelector('#root, #app') || document.body?.firstElementChild;
+  if (!root) return null;
+  let cloudCodeService = null;
+  let authService = null;
+  function searchFiber(fiber, depth) {
+    if (!fiber || depth > 200 || cloudCodeService) return;
+    const props = fiber.memoizedProps;
+    if (props?.services?.core?.cloudCodeService) {
+      cloudCodeService = props.services.core.cloudCodeService;
+      authService = props.services.core.authService || null;
+      return;
+    }
+    searchFiber(fiber.child, depth + 1);
+    searchFiber(fiber.sibling, depth + 1);
+  }
+  for (const key in root) {
+    if (key.startsWith('__reactFiber') || key.startsWith('__reactContainer')) {
+      searchFiber(root[key], 0);
+      if (cloudCodeService) break;
+    }
+  }
+  if (!cloudCodeService || typeof cloudCodeService.retrieveUserQuotaSummary !== 'function') return null;
+
+  const quotaPromise = (async () => {
+    try {
+      return await cloudCodeService.retrieveUserQuotaSummary(force);
+    } catch (err) {
+      const msg = String(err?.rawMessage || err?.message || err || '').toLowerCase();
+      if (err instanceof TypeError || msg.includes('cannot encode') || msg.includes('expected')) {
+        return await cloudCodeService.retrieveUserQuotaSummary({}, force);
+      }
+      throw err;
+    }
+  })();
+
+  const tierPromise = (async () => {
+    let tierId;
+    let tierName;
+    let teamsTier;
+    let accountIdentity;
+    let modelContextLimits;
+    try {
+      if (typeof authService?._lsClient?.getUserStatus === 'function') {
+        const res = await authService._lsClient.getUserStatus({});
+        const us = res?.userStatus;
+        if (us) {
+          tierId = us.userTier?.id || tierId;
+          tierName = us.userTier?.name || us.userTier?.description || us.planStatus?.planInfo?.planName || tierName;
+          teamsTier = us.planStatus?.planInfo?.teamsTier ?? teamsTier;
+          accountIdentity = typeof us.email === 'string' ? us.email : accountIdentity;
+          const configs = us.cascadeModelConfigData?.clientModelConfigs;
+          if (Array.isArray(configs)) {
+            const limits = {};
+            for (const cfg of configs) {
+              const modelId = typeof cfg?.modelId === 'string' ? cfg.modelId : '';
+              if (!modelId) continue;
+              const opts = Array.isArray(cfg.contextWindowOptions) ? cfg.contextWindowOptions : [];
+              const candidates = [
+                cfg.contextWindow,
+                cfg.maxTokens,
+                ...opts.map(o => (typeof o === 'number' ? o : o?.maxTokens ?? o?.contextWindow ?? o?.tokens ?? o?.limit)),
+              ].filter(n => typeof n === 'number' && Number.isFinite(n) && n >= 1000);
+              if (candidates.length > 0) limits[modelId] = Math.max(...candidates);
+            }
+            if (Object.keys(limits).length > 0) modelContextLimits = limits;
+          }
+        }
+      }
+    } catch {}
+    if (!tierId && !tierName) {
+      try {
+        if (typeof authService?.refreshUserStatus === 'function') {
+          const res = await authService.refreshUserStatus();
+          if (res?.userTier) {
+            tierId = res.userTier.id || tierId;
+            tierName = res.userTier.name || res.userTier.description || tierName;
+          }
+        }
+      } catch {}
+    }
+    if (!tierId && !tierName && typeof cloudCodeService?.loadCodeAssist === 'function') {
+      try {
+        const res = await cloudCodeService.loadCodeAssist(force);
+        const tierObj = res?.paidTier || res?.currentTier;
+        if (tierObj) {
+          tierId = tierObj.id || tierId;
+          tierName = tierObj.name || tierObj.description || tierName;
+        }
+      } catch {}
+    }
+    return { tierId, tierName, teamsTier, accountIdentity, modelContextLimits };
+  })();
+
+  const [quotaSettled, tierSettled] = await Promise.allSettled([quotaPromise, tierPromise]);
+  if (quotaSettled.status === 'rejected') return null;
+  const rawQuota = quotaSettled.value?.response ?? quotaSettled.value;
+  // Convert protobuf BigInt timestamps & class instances to plain JSON-safe primitives before crossing executeJavaScript IPC.
+  const serializeBucket = b => {
+    if (!b || typeof b !== 'object') return null;
+    const sec = b.resetTime?.seconds;
+    let resetTime = null;
+    if (typeof b.resetTime === 'string') {
+      resetTime = b.resetTime;
+    } else if (typeof sec === 'number' || typeof sec === 'bigint' || (typeof sec === 'string' && sec.trim() !== '')) {
+      const ms = Number(sec) * 1000;
+      if (Number.isFinite(ms)) resetTime = new Date(ms).toISOString();
+    }
+    return {
+      displayName: typeof b.displayName === 'string' ? b.displayName : undefined,
+      bucketId: typeof b.bucketId === 'string' ? b.bucketId : undefined,
+      window: typeof b.window === 'string' ? b.window : undefined,
+      remaining: b.remaining && typeof b.remaining === 'object'
+        ? { case: b.remaining.case, value: b.remaining.value }
+        : undefined,
+      remainingFraction: b.remainingFraction,
+      remainingAmount: b.remainingAmount,
+      resetTime,
+    };
+  };
+  const serializedQuota = rawQuota && typeof rawQuota === 'object' ? {
+    description: typeof rawQuota.description === 'string' ? rawQuota.description : undefined,
+    groups: Array.isArray(rawQuota.groups)
+      ? rawQuota.groups.map(g => ({
+        displayName: typeof g?.displayName === 'string' ? g.displayName : undefined,
+        buckets: Array.isArray(g?.buckets) ? g.buckets.map(serializeBucket).filter(Boolean) : [],
+      }))
+      : undefined,
+    buckets: Array.isArray(rawQuota.buckets) ? rawQuota.buckets.map(serializeBucket).filter(Boolean) : undefined,
+  } : null;
+  const tier = tierSettled.status === 'fulfilled' && tierSettled.value ? tierSettled.value : {};
+  return { quotaResponse: serializedQuota, ...tier };
+}
+
+async function fetchFrameQuota(candidates, force) {
+  for (const frame of candidates) {
+    try {
+      const payload = await withTimeout(
+        frame.executeJavaScript(`(${readFrameQuota})(${Boolean(force)})`),
+        10000,
+      );
+      const parsed = parseHostQuotaPayload(payload);
+      if (parsed) {
+        lastFrameQuota = parsed;
+        lastFrameQuotaAt = Date.now();
+        return parsed;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function resolveLiveQuota(contents, force) {
+  if (typeof parseHostQuotaPayload !== 'function') return fetchLiveQuota(force);
+  if (!force && lastFrameQuota && Date.now() - lastFrameQuotaAt < FRAME_QUOTA_TTL_MS) {
+    return Promise.resolve(lastFrameQuota);
+  }
+  const candidates = windowFrames(contents).filter(frame => isLoopbackHttpUrl(frame?.url));
+  if (!candidates.length) return fetchLiveQuota(force);
+  return fetchFrameQuota(candidates, force).then(fromFrame => fromFrame || fetchLiveQuota(force));
+}
+
+async function activeSession(contents) {
+  const frames = windowFrames(contents);
+  if (!frames.length) return null;
   const config = { key: contract.WINDOW_IDE_ROUTE, rpc: contract.IDE_NATIVE_CHAT_RPC };
   const results = await Promise.all(frames.map(async frame => {
     try { return await frame.executeJavaScript(`(${observeChat})(${JSON.stringify(config)})`); }
@@ -152,11 +350,18 @@ async function activeSession(contents) {
 ipcMain.handle(contract.IPC_IDE_SYNC, async (event, options) => {
   if (event.senderFrame !== event.sender.mainFrame || !isWorkbench(event.senderFrame.url)) return null;
   const forceQuota = Boolean(options && typeof options === 'object' && options.forceQuota === true);
+  const { dataDir, dataScope } = resolveIdeDataRoot();
   let error = null;
-  if (Date.now() - lastScan >= 2000) {
+  const dataDirChanged = dataDir !== lastDataDir;
+  if (dataDirChanged || Date.now() - lastScan >= 2000) {
+    if (dataDirChanged) stats = null;
     lastScan = Date.now();
-    try { stats = computeStats(true, dataDir); }
-    catch { error = 'stats_read_failed'; }
+    try {
+      stats = computeStats(true, dataDir);
+      lastDataDir = dataDir;
+    } catch {
+      error = 'stats_read_failed';
+    }
   }
   if (forceQuota) {
     if (quotaInFlight && !quotaInFlightForced) {
@@ -164,7 +369,7 @@ ipcMain.handle(contract.IPC_IDE_SYNC, async (event, options) => {
     }
     if (!quotaInFlight) {
       quotaInFlightForced = true;
-      quotaInFlight = fetchLiveQuota(true)
+      quotaInFlight = resolveLiveQuota(event.sender, true)
         .then(value => { quota = value; })
         .catch(() => { quota = null; })
         .finally(() => { quotaInFlight = null; quotaInFlightForced = false; });
@@ -172,7 +377,7 @@ ipcMain.handle(contract.IPC_IDE_SYNC, async (event, options) => {
     await quotaInFlight;
   } else if (!quotaInFlight) {
     quotaInFlightForced = false;
-    quotaInFlight = fetchLiveQuota(false)
+    quotaInFlight = resolveLiveQuota(event.sender, false)
       .then(value => { quota = value; })
       .catch(() => { quota = null; })
       .finally(() => { quotaInFlight = null; quotaInFlightForced = false; });
@@ -182,7 +387,20 @@ ipcMain.handle(contract.IPC_IDE_SYNC, async (event, options) => {
   if (activeSessionId && !session) {
     try { session = readSingleSession(activeSessionId, dataDir); } catch { /* Busy DB is unavailable, not zero. */ }
   }
-  return { stats, quota, activeSessionId, session, sessionTitle: null, contextLimit: null, error };
+  const sessionTitle = activeSessionId
+    ? ((typeof session?.title === 'string' && session.title.trim()) ? session.title.trim() : readSessionTitle(activeSessionId, dataDir))
+    : null;
+  const contextLimit = activeSessionId && session
+    ? resolveVerifiedContextLimit({
+      modelName: session.modelName,
+      promptTokens: Math.max(
+        Number.isFinite(session.promptTokens) ? session.promptTokens : 0,
+        Number.isFinite(session.observedCompactionTokens) ? session.observedCompactionTokens : 0,
+      ),
+      liveLimits: quota?.modelContextLimits || null,
+    })
+    : null;
+  return { stats, quota, activeSessionId, session, sessionTitle, contextLimit, dataScope, error };
 });
 
 function attach(contents) {

@@ -1,7 +1,7 @@
 # hosts/antigravity-ide — Antigravity IDE 适配层
 
-在 IDE 底部状态栏提供上下文、额度、今日 Token 三个独立入口，点击后向上展开交互浮层。
-界面采用 IDE 原生主题；统计仅汇总 `~/.gemini/antigravity-ide/`，不混入桌面端数据。
+在 IDE 底部状态栏提供会话统计、Token 用量、上下文与额度三个独立入口，点击后向上展开交互浮层。
+界面采用 IDE 原生主题；独立模式下仅汇总 `~/.gemini/antigravity-ide/`（`dataScope: 'ide'`），新版 Hub 迁移模式下自动读取共享目录 `~/.gemini/antigravity/`（`dataScope: 'shared'`）并在 Token 浮层显式标注共享口径。
 设计与数据口径见 [IDE 重构设计](../../docs/ide-redesign.md)。
 
 ## 构建、安装与启动
@@ -51,12 +51,13 @@ backend 直连 Google 域名并超时，表现为重启 IDE 或电脑后模型�
 
 ## 数据与显示边界
 
-- 当前会话取当前窗口可见原生聊天的路由信号（应用自身的 OnDidChangeUrl RPC，或 iframe src 路径）；多义或不可识别时显示未识别，不按最近会话推选。
-- 上下文显示最近一次已记录请求的输入与缓存；生成期间保留最近采样。没有可信上限时显示 Token 数和“上限未确认”。
+- 当前会话取当前窗口可见原生聊天的路由信号（应用自身的 OnDidChangeUrl RPC，或 iframe src 路径）；会话标题取自当前解析数据目录下的 `conversation_summaries.db`（优先 `title`，缺省时规范化 `preview`）。多义或不可识别时显示未识别，不按最近会话推选，不受桌面端其他窗口影响。
+- 数据目录自适应解析：优先使用含 `conversations` 或 `conversation_summaries.db` 的 `~/.gemini/antigravity-ide/`（`dataScope: 'ide'`）；当该目录仅剩 `.ide_migration` 标记或目录不存在且 `~/.gemini/antigravity/` 含会话库时，切换至共享目录（`dataScope: 'shared'`），并在 Token 浮层折叠态与展开态明确标注共享口径。若 `~/.gemini/antigravity-ide/` 为无迁移标记的空目录，保持 `'ide'` 不误读共享目录。
+- 上下文显示最近一次已记录请求的输入与缓存；生成期间保留最近采样。有效的宿主模型上限（`modelContextLimits`）直接采用，不因观测值而抬高；缺失或无效时，按已识别的官方模型档位与当前模型自身的历史推算。模型切换或记录缺少模型名称时不判定压缩；未识别模型且无有效宿主上限时仍省略百分比并显示“上限未确认”。
 - 周额度显示服务端各额度池的剩余比例与重置时间。四周估算复用现有计算，区分外推、无有效样本和不可用状态；API 等值消耗不代表实测月度额度。
-- 今日、近七天、近三十天按设备本地自然日汇总全部 IDE 会话。思考包含在输出内，不重复累加；缺失分项显示 `—`。
+- 今日、近七天、近三十天按设备本地自然日汇总（独立模式为全部 IDE 会话，Hub 共享模式为 IDE + 桌面端共享会话）。思考包含在输出内，不重复累加；缺失分项显示 `—`。
 - 安装的额度服务使用 Electron `net.fetch`，复用宿主网络栈。独立诊断 `node hosts/antigravity-ide/scripts/probe-quota.cjs` 使用 Node fetch，不能据此证明 IDE 代理或原生登录正常；不会输出令牌值。
-- 额度凭据来自 IDE 本地存储的 OAuth token。hub 模式的新版 IDE（认证由桌面端守护进程承载）本地只有登录状态哨兵，没有 token，此时额度诚实显示“不可用”，不代读桌面端数据。
+- 额度采用双通道：Hub 模式下优先通过当前窗口内嵌 `#jetski-frame`（仅限回环地址）中的宿主 `cloudCodeService` / `authService` 读取周额度、账户档位与实时 `modelContextLimits`，不接触本地 OAuth 凭据；独立模式或内嵌聊天未就绪时回退到 IDE 本地 `state.vscdb` OAuth token。两者均不可用时诚实显示“不可用”，不将缺失数据视为 100%。
 
 ## 真实验收记录（2026-11-15）
 

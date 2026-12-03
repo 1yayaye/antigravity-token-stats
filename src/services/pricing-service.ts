@@ -50,8 +50,7 @@ function computePoolCycleMetrics(
   stats: AggregatedStats,
   bucket: CapturedQuotaBucket | null | undefined,
   pool: QuotaPoolId,
-  nowMs: number = Date.now(),
-  mergeArgonIntoGemini: boolean = false
+  nowMs: number = Date.now()
 ): PoolQuotaCycleMetrics {
   const usedFraction = bucket ? Math.min(1, Math.max(0, bucket.usedFraction)) : 0;
   const remainingFraction = bucket ? Math.min(1, Math.max(0, bucket.remainingFraction)) : 1;
@@ -83,8 +82,7 @@ function computePoolCycleMetrics(
   let earliestPoolMs = Infinity;
 
   for (const item of timeline) {
-    const matchesPool = item.pool === pool || (mergeArgonIntoGemini && item.pool === 'argon');
-    if (!matchesPool || !Number.isFinite(item.ts) || !(item.costUsd > 0)) continue;
+    if (item.pool !== pool || !Number.isFinite(item.ts) || !(item.costUsd > 0)) continue;
     if (item.ts < earliestPoolMs) earliestPoolMs = item.ts;
     if (item.ts >= cycleBoundaryMs && item.ts <= nowMs + BUCKET_MS) {
       cycleCosts[0] += item.costUsd;
@@ -143,25 +141,19 @@ function computePoolCycleMetrics(
 
 /**
  * Computes current weekly cycle cost, estimated 100% weekly quota capacity,
- * and 4-week monthly consumed cost & capacity across Gemini, Claude & GPT, and Argon pools.
+ * and 4-week monthly consumed cost & capacity across Gemini and Claude & GPT pools.
  */
 export function computeQuotaCycleMetrics(
   stats: AggregatedStats,
   liveQuota: LiveQuotaSummary | null | undefined,
-  selectedTier: SubscriptionTierId = 'pro',
   nowMs: number = Date.now()
 ): QuotaCycleMetrics {
-  // Ultra plans pool Argon and Carbon under Gemini; only Pro/Free track Argon separately when present.
-  const isUltraTier = selectedTier === 'ultra_5x' || selectedTier === 'ultra_20x';
-  const hasSeparateArgon = !isUltraTier && Boolean(liveQuota?.weeklyArgon);
-
   const pools: Record<QuotaPoolId, PoolQuotaCycleMetrics> = {
-    gemini: computePoolCycleMetrics(stats, liveQuota?.weeklyGemini, 'gemini', nowMs, !hasSeparateArgon),
-    claude: computePoolCycleMetrics(stats, liveQuota?.weeklyClaude, 'claude', nowMs, false),
-    argon: computePoolCycleMetrics(stats, hasSeparateArgon ? liveQuota?.weeklyArgon : undefined, 'argon', nowMs, false),
+    gemini: computePoolCycleMetrics(stats, liveQuota?.weeklyGemini, 'gemini', nowMs),
+    claude: computePoolCycleMetrics(stats, liveQuota?.weeklyClaude, 'claude', nowMs),
   };
 
-  const validPools = (['gemini', 'claude', 'argon'] as QuotaPoolId[])
+  const validPools = (['gemini', 'claude'] as QuotaPoolId[])
     .map(pool => pools[pool])
     .filter(p => p.bucket && p.monthlyCostUsd !== null);
 
@@ -264,20 +256,21 @@ function parseRawBucket(b: any): CapturedQuotaBucket | undefined {
  * Parses raw QuotaSummary response from Antigravity cloudCodeService into LiveQuotaSummary
  */
 export function parseQuotaSummaryResponse(resp: any): LiveQuotaSummary | null {
-  if (!resp || !Array.isArray(resp.groups)) return null;
+  if (!resp || (!Array.isArray(resp.groups) && !Array.isArray(resp.buckets))) return null;
 
   let weeklyGemini: CapturedQuotaBucket | undefined;
   let weeklyClaude: CapturedQuotaBucket | undefined;
-  let weeklyArgon: CapturedQuotaBucket | undefined;
 
   // Some deployments put buckets both under groups[].buckets[] and directly on the
   // top level; scan both so either shape yields all weekly quota pools.
   const bucketGroups: Array<{ groupName: string; buckets: any[] }> = [];
-  for (const group of resp.groups) {
-    bucketGroups.push({
-      groupName: String(group?.displayName || '').toLowerCase(),
-      buckets: Array.isArray(group?.buckets) ? group.buckets : [],
-    });
+  if (Array.isArray(resp.groups)) {
+    for (const group of resp.groups) {
+      bucketGroups.push({
+        groupName: String(group?.displayName || '').toLowerCase(),
+        buckets: Array.isArray(group?.buckets) ? group.buckets : [],
+      });
+    }
   }
   if (Array.isArray(resp.buckets)) {
     bucketGroups.push({ groupName: '', buckets: resp.buckets });
@@ -293,12 +286,11 @@ export function parseQuotaSummaryResponse(resp: any): LiveQuotaSummary | null {
       const dName = String(bucket.displayName || '').toLowerCase();
       const isWeekly = win === 'weekly' || bId.includes('weekly') || dName.includes('weekly');
       if (!isWeekly) continue;
+      if (bId.includes('argon') || dName.includes('argon') || groupName.includes('argon')) continue;
       const parsed = parseRawBucket(bucket);
       if (!parsed) continue;
 
-      if (bId.includes('argon') || dName.includes('argon') || groupName.includes('argon')) {
-        weeklyArgon = parsed;
-      } else if (
+      if (
         bId.includes('3p') ||
         bId.includes('claude') ||
         bId.includes('gpt') ||
@@ -314,13 +306,12 @@ export function parseQuotaSummaryResponse(resp: any): LiveQuotaSummary | null {
     }
   }
 
-  if (!weeklyGemini && !weeklyClaude && !weeklyArgon) return null;
+  if (!weeklyGemini && !weeklyClaude) return null;
 
   return {
     capturedAt: new Date().toISOString(),
     ...(weeklyGemini ? { weeklyGemini } : {}),
     ...(weeklyClaude ? { weeklyClaude } : {}),
-    ...(weeklyArgon ? { weeklyArgon } : {}),
     description: resp.description,
   };
 }

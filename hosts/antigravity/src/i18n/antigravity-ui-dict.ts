@@ -46,6 +46,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   // === Conversation Workspace & Input Box ===
   'Ask anything, @ to mention, / for actions': '输入任何内容，@ 引用，/ 触发快捷操作',
   'Ask anything, @ to mention': '输入任何内容，@ 引用',
+  'Ask anything': '输入任何内容',
   'Message subagent, @ to mention, / for actions': '发送指令给 Subagent，@ 引用，/ 触发快捷操作',
   'Message subagent, @ to mention': '发送指令给 Subagent，@ 引用',
   'Type a message...': '输入消息…',
@@ -74,6 +75,16 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Every command requires approval.': '每个命令都需要手动批准。',
   'Ask before sensitive operations.': '在执行敏感操作前进行询问。',
   'Run all commands without restrictions.': '无限制直接执行所有命令。',
+  'Model cannot be changed while the agent is running': '智能体运行期间无法切换模型',
+  'Applies to /btw and messages sent after this turn': '将应用于 /btw 及本轮之后的后续消息',
+  'Applies to messages sent after this turn': '将应用于本轮之后的后续消息',
+  'Permissions cannot be changed while the agent is running': '智能体运行期间无法修改权限',
+  'Zoom': '缩放',
+  'Zoom In': '放大',
+  'Zoom Out': '缩小',
+  'Reset Zoom': '重置缩放',
+  'Input Box': '输入框',
+  'Choose which key sends a message in the chat composer.': '选择在对话输入框中发送消息的快捷键。',
 
   // === Agent Actions, Tools & Status Indicators ===
   'Thinking...': '深度思考中…',
@@ -166,6 +177,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   // === Settings: Execution & Agent Behavior ===
   'Configure agent execution, queued message delivery, and permissions.': '配置智能体执行流程、排队消息发送机制及权限控制策略。',
   'Manage project folders, agent settings, and permissions.': '管理项目文件夹、智能体设置及权限。',
+  'Settings for conversations outside of projects.': '管理项目外部对话的偏好设置。',
   'Agent settings and permissions for conversations outside of projects.': '管理项目外部对话的智能体设置与权限。',
   'Folders': '项目文件夹',
   '+ Add Folder': '+ 添加文件夹',
@@ -224,6 +236,10 @@ export const UI_EXACT_MAP: Record<string, string> = {
 
   // === Settings: Browser Subagent ===
   'Browser': '浏览器',
+  'Configure built-in browser, link opening, and browser subagent preferences.': '配置内置浏览器、链接打开方式与浏览器 Subagent 偏好设置。',
+  'Change…': '更改…',
+  'Clear visited URLs and autocomplete suggestions from the built-in browser.': '清除内置浏览器中已访问的网址记录与自动补全建议。',
+  'Configure allowed and denied URLs for the browser subagent. It runs in the built-in browser, so no separate browser install is needed.': '配置浏览器 Subagent 允许或禁止访问的网址。它在内置浏览器中运行，无需额外安装浏览器。',
   'Configure the browser subagent. It requires': '配置浏览器自主子代理。该功能依赖本地安装的',
   'Google Chrome': 'Google Chrome 浏览器',
   'to be installed.': '作为运行环境。',
@@ -357,8 +373,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Visit': '访问',
   'to ask for content changes for legal reasons.': '以依法申请内容更正或删除。',
 
-  // === Settings: Shortcuts ===
-  'Keyboard shortcuts for quick navigation and control.': '用于快速导航和操作控制的键盘快捷键。',
+  // === Shared Command & Layout Tooltips (Shortcuts settings page itself is excluded below) ===
   'Conversation': '对话操作',
   'Plan': '计划制定',
   'Recommended': '常用推荐',
@@ -391,6 +406,16 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Enable AI Credit Overages': '允许超额使用 AI 积分',
   'When toggled on, Antigravity will use your AI credits to fulfill model requests once you\'re out of model quota. Antigravity will always use your model quota first before using AI credits.': '开启后，当您的模型配额用尽时，Antigravity 将使用您的 AI 积分继续处理模型请求。Antigravity 将始终优先消耗模型配额，配额不足时才会消耗积分。',
   'Model Quota': '模型配额',
+  'Orchestrator Settings': '编排器设置',
+  'Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.': '选择编排器使用的模型。搭配更强大智能的编排器模型与更快更低成本的执行器模型，可在更少 Token 下获得更高质量。',
+  'Orchestrator Model': '编排器模型',
+  'Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.': '负责规划工作、做出设计决策并审查结果，建议选择旗舰模型。您也可以在模型菜单的 Orchestrator 行中为单个对话单独指定。',
+  'Executor Model': '执行器模型',
+  'Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.': '负责执行计划：搜索、编辑、构建与测试，建议选择更快、成本更低的模型。',
+  'Gemini Models': 'Gemini 系列模型',
+  'Claude and GPT models': 'Claude 与 GPT 模型',
+  'Weekly Limit Remaining': '本周剩余额度',
+  'Five Hour Limit Remaining': '5 小时剩余额度',
 
   // === Settings: Developer ===
   'Developer': '开发者选项',
@@ -1100,12 +1125,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Terms of Service & Data Use': '服务条款与数据使用说明',
   'Privacy Notice': '隐私声明',
   'Send Feedback': '发送反馈',
-  'Reset All to Defaults': '全部重置为默认值',
   'Reset to Default': '重置为默认值',
-  'Edit Shortcut': '编辑快捷键',
-  'Add Shortcut': '添加快捷键',
-  'Remove Shortcut': '移除快捷键',
-  'Search shortcuts': '搜索快捷键',
   'System default': '系统默认',
   'Validate': '验证',
   'Saving…': '保存中…',
@@ -1328,8 +1348,28 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
     replace: '没有更多历史消息，当前显示 $1 / $2 条'
   },
   {
+    pattern: /^Model:\s*(.+?),\s*Model cannot be changed while the agent is running$/i,
+    replace: '模型：$1，智能体运行期间无法切换模型'
+  },
+  {
+    pattern: /^Select model, current:\s*(.+?)\.\s*Applies to \/btw and messages sent after this turn$/i,
+    replace: '选择模型，当前：$1（将应用于 /btw 及本轮之后的后续消息）'
+  },
+  {
+    pattern: /^Select model, current:\s*(.+?)\.\s*Applies to messages sent after this turn$/i,
+    replace: '选择模型，当前：$1（将应用于本轮之后的后续消息）'
+  },
+  {
     pattern: /^Select model, current:\s*(.+)$/i,
     replace: '选择模型，当前：$1'
+  },
+  {
+    pattern: /^(.+?)\s*—\s*restore split view$/i,
+    replace: '$1 — 恢复分屏视图'
+  },
+  {
+    pattern: /^Agent permissions preset:\s*(.+?),\s*Permissions cannot be changed while the agent is running$/i,
+    replace: '智能体权限预设：$1，智能体运行期间无法修改权限'
   },
   {
     pattern: /^Agent permissions preset selector, current:\s*(.+)$/i,
@@ -1338,6 +1378,25 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
   {
     pattern: /^Agent permissions preset:\s*(.+)$/i,
     replace: '智能体权限预设：$1'
+  },
+  {
+    pattern: /^You have used (some|all) of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i,
+    replace: (_m, amount, windowType, duration) => {
+      const amountZh = amount.toLowerCase() === 'all' ? '全部' : '部分';
+      const windowZh = windowType.toLowerCase() === 'weekly' ? '本周' : ' 5 小时';
+      const durationZh = duration
+        .replace(/less than a minute/gi, '不到 1 分钟')
+        .replace(/(\d+)\s*days?/gi, '$1 天')
+        .replace(/(\d+)\s*hours?/gi, '$1 小时')
+        .replace(/(\d+)\s*minutes?/gi, '$1 分钟')
+        .replace(/(\d+)\s*seconds?/gi, '$1 秒')
+        .replace(/,\s*/g, ' ');
+      return `您已使用${amountZh}${windowZh}配额，将在 ${durationZh} 后完全刷新。`;
+    }
+  },
+  {
+    pattern: /^Plugin:\s*(.+)$/i,
+    replace: '插件：$1'
   },
   {
     pattern: /^Select project, current:\s*(.+)$/i,
@@ -1402,26 +1461,6 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
   {
     pattern: /^(.+?),\s*voice (\d+) of (\d+)$/i,
     replace: '$1，第 $2 / $3 个语音'
-  },
-  {
-    pattern: /^Recording shortcut for (.+?)\. Press keys to bind, Enter to save, Escape to cancel\.$/i,
-    replace: '正在为 $1 录制快捷键。请按下组合键，按 Enter 保存，按 Esc 取消。'
-  },
-  {
-    pattern: /^Add shortcut for (.+)$/i,
-    replace: '为 $1 添加快捷键'
-  },
-  {
-    pattern: /^Reset (.+?) to default$/i,
-    replace: '将 $1 重置为默认'
-  },
-  {
-    pattern: /^Shortcut (.+?) for (.+)$/i,
-    replace: '快捷键 $1（用于 $2）'
-  },
-  {
-    pattern: /^Remove shortcut (.+?) for (.+)$/i,
-    replace: '移除快捷键 $1（用于 $2）'
   },
   {
     pattern: /^Build with (.+?) Plugins$/i,
@@ -1595,5 +1634,8 @@ export const EXCLUSION_SELECTORS = [
   'input[type="text"]:focus',
   '.monaco-editor',
   '.xterm',
+  '[data-testid^="shortcut-row-"]',
+  '.max-w-2xl:has([data-testid^="shortcut-row-"])',
+  '.max-w-2xl:has(input[placeholder="Search shortcuts..."])',
   '#antigravity-stats-settings-content' // Already handled by Stats i18n
 ];

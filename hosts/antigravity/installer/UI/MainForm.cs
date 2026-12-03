@@ -22,6 +22,7 @@ namespace AntiTokenSetup.UI
         private bool _suppressProxySelectionEvent;
         private string _selectedProxyHost = "127.0.0.1";
         private string _syncedInstallPath = "";
+        private InstallerCheckboxState _lastResolvedDefaults;
 
         private DesktopInstallInfo _currentInstall;
         private List<ProxyCandidate> _proxyCandidates = new List<ProxyCandidate>();
@@ -56,6 +57,7 @@ namespace AntiTokenSetup.UI
         private GroupBox _grpOptional;
         private CheckBox _chkZhPack;
         private CheckBox _chkStatusBar;
+        private Label _lblOptionalHint;
 
         // Actions & Log
         private Button _btnInstall;
@@ -82,8 +84,8 @@ namespace AntiTokenSetup.UI
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-            ClientSize = new Size(740, 650);
-            MinimumSize = new Size(700, 610);
+            ClientSize = new Size(740, 675);
+            MinimumSize = new Size(700, 635);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -342,6 +344,8 @@ namespace AntiTokenSetup.UI
 
             // 3b. Optional Components Group (both unchecked by default, mirroring the
             // proxy opt-in pattern; CLI installs stay all-on unless --no-* is passed).
+            // Updates apply strictly according to checked boxes, so show a clear UI note
+            // reminding users to keep components checked when updating them.
             _grpOptional = new GroupBox
             {
                 Dock = DockStyle.Top,
@@ -355,7 +359,7 @@ namespace AntiTokenSetup.UI
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
-                RowCount = 2
+                RowCount = 3
             };
             optionalTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -371,8 +375,16 @@ namespace AntiTokenSetup.UI
                 Checked = false,
                 Margin = new Padding(0, 2, 0, 4)
             };
+            _lblOptionalHint = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
+                ForeColor = Color.FromArgb(100, 116, 139),
+                Margin = new Padding(2, 4, 0, 0)
+            };
             optionalTable.Controls.Add(_chkZhPack, 0, 0);
             optionalTable.Controls.Add(_chkStatusBar, 0, 1);
+            optionalTable.Controls.Add(_lblOptionalHint, 0, 2);
 
             _grpOptional.Controls.Add(optionalTable);
 
@@ -521,11 +533,26 @@ namespace AntiTokenSetup.UI
             _chkStatusBar.Text = T(
                 "状态栏小部件（对话输入框旁的实时用量指示）",
                 "Status bar widget (live usage pill next to the chat input)");
+            _lblOptionalHint.Text = T(
+                "注：更新相关内容（本地代理、中文翻译包、状态栏小部件）需要勾选对应项才会一并安装/更新。",
+                "Note: To install or update optional components (proxy, Chinese pack, status bar widget), keep them checked.");
 
-            _btnInstall.Text = T("安装 / 更新补丁", "Install / Update Patch");
+            UpdateInstallButtonText();
             _btnProxyOnly.Text = T("仅更新代理", "Update Proxy Only");
             _btnUninstall.Text = T("卸载 / 还原出厂", "Uninstall / Restore Factory");
             _chkLaunchAfter.Text = T("完成后启动 Antigravity", "Launch when done");
+        }
+
+        private void UpdateInstallButtonText()
+        {
+            if (_currentInstall != null && !_currentInstall.IsPatched && _lastResolvedDefaults != null && _lastResolvedDefaults.RestoredFromSaved)
+            {
+                _btnInstall.Text = T("按上次配置一键重装", "Reapply Previous Setup");
+            }
+            else
+            {
+                _btnInstall.Text = T("安装 / 更新补丁", "Install / Update Patch");
+            }
         }
 
         private void AppendLog(string message)
@@ -581,7 +608,10 @@ namespace AntiTokenSetup.UI
             try
             {
                 AppendLog(T("正在扫描 Antigravity 桌面端与本机代理端口...", "Scanning Antigravity Desktop and local proxy ports..."));
-                string preferred = !string.IsNullOrWhiteSpace(_cmbPath.Text) ? _cmbPath.Text : _initialDir;
+                var savedPrefs = PreferencesStore.LoadInstallerPreferences();
+                string preferred = !string.IsNullOrWhiteSpace(_cmbPath.Text)
+                    ? _cmbPath.Text
+                    : (!string.IsNullOrWhiteSpace(_initialDir) ? _initialDir : savedPrefs?.LastInstallDir);
 
                 var installs = await Task.Run(() => EnvironmentDetector.DetectDesktopInstallations(_contract, preferred));
                 if (IsDisposed || Disposing) return;
@@ -615,20 +645,22 @@ namespace AntiTokenSetup.UI
                 RefreshInstallStatusLabels();
                 SyncOptionalCheckboxesFromInstall();
 
-                int existingPort = _currentInstall?.ExistingProxyPort ?? 0;
+                int existingPort = _lastResolvedDefaults != null && _lastResolvedDefaults.ProxyPort > 0
+                    ? _lastResolvedDefaults.ProxyPort
+                    : (_currentInstall?.ExistingProxyPort ?? 0);
                 _proxyCandidates = await EnvironmentDetector.DetectLocalProxiesAsync(existingPort);
                 if (IsDisposed || Disposing) return;
 
-                if (_currentInstall != null && _currentInstall.ProxyInstalled && _currentInstall.ExistingProxyPort > 0)
+                if (_lastResolvedDefaults != null && _lastResolvedDefaults.ProxyPort > 0)
                 {
                     _suppressProxySelectionEvent = true;
                     try
                     {
-                        _numPort.Value = Math.Min(65535, Math.Max(1, _currentInstall.ExistingProxyPort));
-                        _selectedProxyHost = string.IsNullOrWhiteSpace(_currentInstall.ExistingProxyHost)
+                        _numPort.Value = Math.Min(65535, Math.Max(1, _lastResolvedDefaults.ProxyPort));
+                        _selectedProxyHost = string.IsNullOrWhiteSpace(_lastResolvedDefaults.ProxyHost)
                             ? "127.0.0.1"
-                            : _currentInstall.ExistingProxyHost.Trim();
-                        if (string.Equals(_currentInstall.ExistingProxyType, "http", StringComparison.OrdinalIgnoreCase))
+                            : _lastResolvedDefaults.ProxyHost.Trim();
+                        if (string.Equals(_lastResolvedDefaults.ProxyType, "http", StringComparison.OrdinalIgnoreCase))
                         {
                             _rbHttp.Checked = true;
                         }
@@ -673,10 +705,36 @@ namespace AntiTokenSetup.UI
 
         private void SyncOptionalCheckboxesFromInstall()
         {
-            bool isPatched = _currentInstall != null && _currentInstall.IsPatched;
-            _chkZhPack.Checked = isPatched && _currentInstall.ZhPackInstalled;
-            _chkStatusBar.Checked = isPatched && _currentInstall.StatusBarInstalled;
+            var saved = PreferencesStore.LoadInstallerPreferences();
+            var resolved = PreferencesStore.ResolveCheckboxDefaults(_currentInstall, saved);
+            _lastResolvedDefaults = resolved;
+
+            _chkZhPack.Checked = resolved.ZhPack;
+            _chkStatusBar.Checked = resolved.StatusBar;
+            _chkEnableProxy.Checked = resolved.EnableProxy;
+            _chkLaunchAfter.Checked = resolved.LaunchAfter;
             _syncedInstallPath = _currentInstall?.RootDir ?? "";
+
+            UpdateProxyInputsEnabled();
+            UpdateInstallButtonText();
+
+            var enabledNames = new List<string>();
+            if (resolved.ZhPack) enabledNames.Add(T("中文翻译包", "Zh-pack"));
+            if (resolved.StatusBar) enabledNames.Add(T("状态栏小部件", "Status bar"));
+            if (resolved.EnableProxy) enabledNames.Add(T("本地代理", "Proxy"));
+
+            if (resolved.RestoredFromSaved && enabledNames.Count > 0)
+            {
+                AppendLog(T(
+                    $"已自动载入上次安装配置（{string.Join("、", enabledNames)}），可直接一键重装。",
+                    $"Restored previous setup ({string.Join(", ", enabledNames)}) for one-click reapply."));
+            }
+            else if (resolved.DetectedFromDisk && enabledNames.Count > 0)
+            {
+                AppendLog(T(
+                    $"已检测到本机已安装组件（{string.Join("、", enabledNames)}），已默认勾选以同步更新。",
+                    $"Detected installed components ({string.Join(", ", enabledNames)}); pre-checked for update."));
+            }
         }
 
         private void InspectCurrentPathFromUi(bool forceSyncCheckboxes = false)
@@ -1047,6 +1105,18 @@ namespace AntiTokenSetup.UI
                 });
                 if (IsDisposed || Disposing) return;
 
+                PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
+                {
+                    ZhPack = includeZhPack,
+                    StatusBar = statusBarEnabled,
+                    EnableProxy = enableProxy,
+                    ProxyHost = proxyHost,
+                    ProxyPort = proxyPort,
+                    ProxyType = proxyType,
+                    LaunchAfter = _chkLaunchAfter.Checked,
+                    LastInstallDir = rootDir
+                });
+
                 InspectCurrentPathFromUi(forceSyncCheckboxes: true);
                 if (enableProxy)
                 {
@@ -1112,6 +1182,26 @@ namespace AntiTokenSetup.UI
                 AppendLog(T("正在更新本地进程代理配置...", "Updating local process proxy..."));
                 await Task.Run(() => ProxyInstaller.Install(rootDir, proxyHost, proxyPort, proxyType, AppendLog));
                 if (IsDisposed || Disposing) return;
+
+                var existingSaved = PreferencesStore.LoadInstallerPreferences();
+                bool zhPackVal = _currentInstall != null && _currentInstall.IsPatched
+                    ? _currentInstall.ZhPackInstalled
+                    : (existingSaved?.ZhPack ?? _chkZhPack.Checked);
+                bool statusBarVal = _currentInstall != null && _currentInstall.IsPatched
+                    ? _currentInstall.StatusBarInstalled
+                    : (existingSaved?.StatusBar ?? _chkStatusBar.Checked);
+                PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
+                {
+                    ZhPack = zhPackVal,
+                    StatusBar = statusBarVal,
+                    EnableProxy = true,
+                    ProxyHost = proxyHost,
+                    ProxyPort = proxyPort,
+                    ProxyType = proxyType,
+                    LaunchAfter = _chkLaunchAfter.Checked,
+                    LastInstallDir = rootDir
+                });
+
                 InspectCurrentPathFromUi();
                 AppendLog(T($"代理日志目录: {ResolveProxyLogPath(rootDir)}", $"Proxy log directory: {ResolveProxyLogPath(rootDir)}"));
                 AppendLog(T("✓ 本地进程代理更新完成。", "✓ Local process proxy updated."));

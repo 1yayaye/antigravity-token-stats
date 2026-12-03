@@ -339,6 +339,12 @@ function resolveBuiltInstallerExe() {
     path.join(projectRoot, 'src', 'injection-contract.cjs'),
     path.join(projectRoot, 'package.json'),
     path.join(projectRoot, 'scripts', 'aggregate-stats.cjs'),
+    path.join(projectRoot, 'hosts', 'antigravity', 'scripts', 'loader.cjs'),
+    path.join(projectRoot, 'hosts', 'antigravity', 'scripts', 'paths.cjs'),
+    path.join(projectRoot, 'hosts', 'antigravity', 'installer', 'Program.cs'),
+    path.join(projectRoot, 'hosts', 'antigravity', 'installer', 'UI', 'MainForm.cs'),
+    path.join(projectRoot, 'hosts', 'antigravity', 'installer', 'Services', 'PreferencesStore.cs'),
+    path.join(projectRoot, 'hosts', 'antigravity', 'installer', 'Models', 'Models.cs'),
     path.join(projectRoot, 'dist-bundle', 'antigravity-stats-bundle.js'),
     path.join(projectRoot, 'hosts', 'antigravity', 'installer', 'EmbeddedAssets', 'aggregate-stats.cjs'),
     path.join(projectRoot, 'hosts', 'antigravity', 'installer', 'EmbeddedAssets', 'antigravity-stats-bundle.js'),
@@ -370,7 +376,9 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
   const mockSrcDir = path.join(tmpRoot, 'mock-src');
   const asarPath = path.join(resourcesDir, 'app.asar');
   const backupPath = path.join(resourcesDir, 'app.asar.backup');
-  const mockDevBundleFile = path.join(tmpRoot, 'mock-dev-bundle.path');
+    const mockDevBundleFile = path.join(tmpRoot, 'mock-dev-bundle.path');
+    const mockPrefsFile = path.join(tmpRoot, 'preferences.json');
+    const emptyPrefsFile = path.join(tmpRoot, 'empty-preferences.json');
 
   try {
     // Copy ONLY the .exe (no .config, no repo) into isolated directory
@@ -405,12 +413,20 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     // Pre-create stale dev-bundle redirect to verify C# installer cleans it up
     fs.writeFileSync(mockDevBundleFile, 'C:\\stale\\bundle.js', 'utf8');
 
-    const inspectDirJson = () => JSON.parse(execFileSync(isolatedExe, ['--inspect-dir', resourcesDir], { encoding: 'utf8' }).trim());
+    const inspectDirJson = (prefsPath = mockPrefsFile) => JSON.parse(
+      execFileSync(isolatedExe, ['--inspect-dir', resourcesDir, '--prefs', prefsPath], { encoding: 'utf8' }).trim()
+    );
 
     // 0. Unpatched state detection
     const preInspect = inspectDirJson();
     assert(preInspect.hasAsar === true && preInspect.isPatched === false, 'Inspect before patch must report unpatched');
     assert(preInspect.zhPackInstalled === false && preInspect.statusBarInstalled === false, 'Inspect before patch must report optional components disabled');
+    assert(
+      preInspect.recommended?.zhPack === false &&
+      preInspect.recommended?.statusBar === false &&
+      preInspect.recommended?.enableProxy === false,
+      'Inspect before first install must recommend all optional checkboxes unchecked'
+    );
 
     // 1. Patch + Proxy install via standalone C# .exe (with trailing backslash to guard path normalization)
     execFileSync(isolatedExe, [
@@ -419,6 +435,7 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
       '--proxy-type', 'http',
       '--min-asar-size', '500',
       '--dev-bundle', mockDevBundleFile,
+      '--prefs', mockPrefsFile,
       '--no-gui'
     ], { encoding: 'utf8' });
 
@@ -463,6 +480,14 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     const postFullInspect = inspectDirJson();
     assert(postFullInspect.isPatched === true && postFullInspect.zhPackInstalled === true && postFullInspect.statusBarInstalled === true && postFullInspect.proxyInstalled === true,
       'Inspect after full patch must report zhPackInstalled and statusBarInstalled as true');
+    const diskOnlyInspect = inspectDirJson(emptyPrefsFile);
+    assert(
+      diskOnlyInspect.recommended?.zhPack === true &&
+      diskOnlyInspect.recommended?.statusBar === true &&
+      diskOnlyInspect.recommended?.enableProxy === true &&
+      diskOnlyInspect.recommended?.detectedFromDisk === true,
+      'Inspect without preferences.json must detect installed components on disk and pre-check them for upgrade'
+    );
     verifyUpdateAssets(asarPath);
     assert(fs.readFileSync(path.join(verifyExtractDir, 'dist', 'empty.txt')).length === 0, 'Empty file must remain 0 bytes');
     assert(fs.readFileSync(path.join(verifyExtractDir, 'dist', 'dup-a.txt'), 'utf8') === dupContent, 'dup-a.txt must retain content');
@@ -471,7 +496,11 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(fs.readFileSync(path.join(verifyExtractDir, 'dist', "中文&'file.txt"), 'utf8') === 'unicode-ok', 'Unicode & special-char filename must retain content');
     assert(fs.readFileSync(path.join(asarPath + '.unpacked', 'node_modules', 'chrome-devtools-mcp', 'build', 'index.js'), 'utf8') === pristineMcp, 'Unpacked file must remain intact');
 
-    // 1b. Proxy config preservation across re-patch
+    // 1b. Proxy config preservation across re-patch + UI preferences preservation
+    const prefsWithUi = JSON.parse(fs.readFileSync(mockPrefsFile, 'utf8'));
+    prefsWithUi.ui = { statusBarDisplayMode: 'standard' };
+    fs.writeFileSync(mockPrefsFile, JSON.stringify(prefsWithUi, null, 2), 'utf8');
+
     const customCfg = JSON.parse(fs.readFileSync(deployedConfig, 'utf8'));
     customCfg.log_level = 'debug';
     customCfg.proxy_rules.routing.rules = [{ name: 'keep-me', action: 'direct', domains: ['local.test'] }];
@@ -482,12 +511,51 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
       '--proxy-type', 'socks5',
       '--min-asar-size', '500',
       '--dev-bundle', mockDevBundleFile,
+      '--prefs', mockPrefsFile,
       '--no-gui'
     ], { encoding: 'utf8' });
     const preservedCfg = JSON.parse(fs.readFileSync(deployedConfig, 'utf8'));
     assert(preservedCfg.proxy?.type === 'socks5' && preservedCfg.proxy?.port === 18888, 'C# re-patch must update proxy endpoint');
     assert(preservedCfg.log_level === 'debug', 'C# ProxyInstaller must preserve custom log_level');
     assert(preservedCfg.proxy_rules?.routing?.rules?.[0]?.name === 'keep-me', 'C# ProxyInstaller must preserve custom routing rules');
+    const prefsAfterPatch = JSON.parse(fs.readFileSync(mockPrefsFile, 'utf8'));
+    assert(prefsAfterPatch.ui?.statusBarDisplayMode === 'standard', 'C# SaveInstallerPreferences must preserve existing ui preferences');
+
+    // 1c. Simulate official Antigravity update overwriting app.asar & clearing proxy files, then --reapply
+    fs.writeFileSync(asarPath, pristineAsarBuf);
+    fs.rmSync(deployedDll, { force: true });
+    fs.rmSync(deployedConfig, { force: true });
+    const afterAgyUpdateInspect = inspectDirJson();
+    assert(afterAgyUpdateInspect.isPatched === false, 'Simulated AGY update must reset isPatched to false');
+    assert(
+      afterAgyUpdateInspect.recommended?.zhPack === true &&
+      afterAgyUpdateInspect.recommended?.statusBar === true &&
+      afterAgyUpdateInspect.recommended?.enableProxy === true &&
+      afterAgyUpdateInspect.recommended?.restoredFromSaved === true &&
+      afterAgyUpdateInspect.recommended?.proxyPort === 18888 &&
+      afterAgyUpdateInspect.recommended?.proxyType === 'socks5',
+      'Inspect after AGY update must restore previous installer selections from preferences.json'
+    );
+
+    execFileSync(isolatedExe, [
+      '--reapply',
+      '--patch-dir', resourcesDir,
+      '--min-asar-size', '500',
+      '--dev-bundle', mockDevBundleFile,
+      '--prefs', mockPrefsFile,
+      '--no-gui'
+    ], { encoding: 'utf8' });
+    const afterReapplyInspect = inspectDirJson();
+    assert(
+      afterReapplyInspect.isPatched === true &&
+      afterReapplyInspect.zhPackInstalled === true &&
+      afterReapplyInspect.statusBarInstalled === true &&
+      afterReapplyInspect.proxyInstalled === true,
+      '--reapply must restore all previously installed components'
+    );
+    const reappliedCfg = JSON.parse(fs.readFileSync(deployedConfig, 'utf8'));
+    assert(reappliedCfg.proxy?.port === 18888 && reappliedCfg.proxy?.type === 'socks5', '--reapply must restore saved proxy port and protocol');
+    assert(JSON.parse(fs.readFileSync(mockPrefsFile, 'utf8')).ui?.statusBarDisplayMode === 'standard', '--reapply must preserve ui preferences');
 
     // 2. Patch idempotency
     execFileSync(isolatedExe, [
@@ -495,6 +563,7 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
       '--no-proxy',
       '--min-asar-size', '500',
       '--dev-bundle', mockDevBundleFile,
+      '--prefs', mockPrefsFile,
       '--no-gui'
     ], { encoding: 'utf8' });
     const verifyExtractDir2 = path.join(tmpRoot, 'verify-cs-extracted-2');
@@ -505,7 +574,7 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(fs.readFileSync(backupPath).equals(pristineAsarBuf), 'Repeated C# patch must preserve original backup');
     verifyUpdateAssets(asarPath);
 
-    // 2b. Re-patch with --no-zh-pack --no-status-bar and verify --inspect-dir reflects opted-out state
+    // 2b. Re-patch with --no-zh-pack --no-status-bar --no-proxy and verify preferences + --reapply respect opted-out state
     execFileSync(isolatedExe, [
       '--patch-dir', resourcesDir,
       '--no-proxy',
@@ -513,11 +582,31 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
       '--no-status-bar',
       '--min-asar-size', '500',
       '--dev-bundle', mockDevBundleFile,
+      '--prefs', mockPrefsFile,
       '--no-gui'
     ], { encoding: 'utf8' });
     const postOptOutInspect = inspectDirJson();
     assert(postOptOutInspect.isPatched === true && postOptOutInspect.zhPackInstalled === false && postOptOutInspect.statusBarInstalled === false,
       'Inspect after opting out must report zhPackInstalled=false and statusBarInstalled=false');
+    fs.writeFileSync(asarPath, pristineAsarBuf);
+    fs.rmSync(deployedDll, { force: true });
+    fs.rmSync(deployedConfig, { force: true });
+    execFileSync(isolatedExe, [
+      '--reapply',
+      '--patch-dir', resourcesDir,
+      '--min-asar-size', '500',
+      '--dev-bundle', mockDevBundleFile,
+      '--prefs', mockPrefsFile,
+      '--no-gui'
+    ], { encoding: 'utf8' });
+    const reappliedOptOutInspect = inspectDirJson();
+    assert(
+      reappliedOptOutInspect.isPatched === true &&
+      reappliedOptOutInspect.zhPackInstalled === false &&
+      reappliedOptOutInspect.statusBarInstalled === false &&
+      reappliedOptOutInspect.proxyInstalled === false,
+      '--reapply after opting out must keep opted-out components disabled'
+    );
 
     // 2c. Legacy patch compatibility: contract.json without features object must default statusBarInstalled to true
     const legacyExtractDir = path.join(tmpRoot, 'legacy-extract');
@@ -710,7 +799,7 @@ test('Standalone C# .exe installer & JS patcher: corrupt app.asar never overwrit
     fs.writeFileSync(path.join(csResDir, 'app.asar.backup'), validBuf);
     let csFailed = false;
     try {
-      execFileSync(builtExe, ['--patch-dir', csResDir, '--no-proxy', '--dev-bundle', path.join(tmpRoot, 'cs-dev.path'), '--no-gui'], { stdio: 'pipe' });
+      execFileSync(builtExe, ['--patch-dir', csResDir, '--no-proxy', '--dev-bundle', path.join(tmpRoot, 'cs-dev.path'), '--prefs', path.join(tmpRoot, 'prefs.json'), '--no-gui'], { stdio: 'pipe' });
     } catch {
       csFailed = true;
     }
@@ -811,6 +900,7 @@ test('Standalone C# .exe installer: real Antigravity app.asar copy patch and rol
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-real-asar-copy-'));
   const mockDevBundleFile = path.join(tmpRoot, 'dev-bundle.path');
+  const mockPrefsFile = path.join(tmpRoot, 'preferences.json');
 
   try {
     // 1. Pristine -> patch -> verify -> unpatch lifecycle (when pristine source exists on disk)
@@ -829,6 +919,7 @@ test('Standalone C# .exe installer: real Antigravity app.asar copy patch and rol
         '--patch-dir', resourcesCopy,
         '--no-proxy',
         '--dev-bundle', mockDevBundleFile,
+        '--prefs', mockPrefsFile,
         '--no-gui'
       ], { encoding: 'utf8' });
 
@@ -863,6 +954,7 @@ test('Standalone C# .exe installer: real Antigravity app.asar copy patch and rol
         '--patch-dir', updateResources,
         '--no-proxy',
         '--dev-bundle', mockDevBundleFile,
+        '--prefs', mockPrefsFile,
         '--no-gui'
       ], { encoding: 'utf8' });
 
