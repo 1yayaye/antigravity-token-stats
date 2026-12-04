@@ -80,7 +80,6 @@ namespace AntiTokenSetup.Services
             return new InstallerPreferences
             {
                 ZhPack = JsonHelper.GetBool(installerObj, "zhPack", false),
-                StatusBar = JsonHelper.GetBool(installerObj, "statusBar", false),
                 EnableProxy = JsonHelper.GetBool(installerObj, "enableProxy", false),
                 ProxyHost = NormalizeProxyHost(JsonHelper.GetString(installerObj, "proxyHost", "127.0.0.1")),
                 ProxyPort = port,
@@ -106,7 +105,6 @@ namespace AntiTokenSetup.Services
             root["installer"] = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 ["zhPack"] = prefs.ZhPack,
-                ["statusBar"] = prefs.StatusBar,
                 ["enableProxy"] = prefs.EnableProxy,
                 ["proxyHost"] = NormalizeProxyHost(prefs.ProxyHost),
                 ["proxyPort"] = safePort,
@@ -180,13 +178,12 @@ namespace AntiTokenSetup.Services
                 return new InstallerCheckboxState
                 {
                     ZhPack = install.ZhPackInstalled,
-                    StatusBar = install.StatusBarInstalled,
                     EnableProxy = hasDiskProxy,
                     ProxyHost = resolvedHost,
                     ProxyPort = resolvedPort,
                     ProxyType = resolvedType,
                     LaunchAfter = saved?.LaunchAfter ?? true,
-                    DetectedFromDisk = install.ZhPackInstalled || install.StatusBarInstalled || hasDiskProxy,
+                    DetectedFromDisk = install.ZhPackInstalled || hasDiskProxy,
                     RestoredFromSaved = false
                 };
             }
@@ -196,21 +193,19 @@ namespace AntiTokenSetup.Services
                 return new InstallerCheckboxState
                 {
                     ZhPack = saved.ZhPack,
-                    StatusBar = saved.StatusBar,
                     EnableProxy = hasDiskProxy || saved.EnableProxy,
                     ProxyHost = resolvedHost,
                     ProxyPort = resolvedPort,
                     ProxyType = resolvedType,
                     LaunchAfter = saved.LaunchAfter,
                     DetectedFromDisk = hasDiskProxy,
-                    RestoredFromSaved = saved.ZhPack || saved.StatusBar || saved.EnableProxy
+                    RestoredFromSaved = saved.ZhPack || saved.EnableProxy
                 };
             }
 
             return new InstallerCheckboxState
             {
                 ZhPack = false,
-                StatusBar = false,
                 EnableProxy = hasDiskProxy,
                 ProxyHost = resolvedHost,
                 ProxyPort = resolvedPort,

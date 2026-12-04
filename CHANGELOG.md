@@ -2,6 +2,26 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
+## [1.9.0] - 2026-12-04
+
+### Added
+- **Antigravity 2.38.0 Native Context Popover Adaptation (`hosts/antigravity/src/standalone.tsx`, `hosts/antigravity/src/i18n/antigravity-ui-dict.ts`)**:
+  - Retired the desktop bottom status-bar widget now that Antigravity 2.38.0 natively provides the composer context window and quota popover, and cleaned up retired status-bar code, CSS, and installer options.
+  - Added `injectNativeContextCacheHitRow()` to clone the native `Free` / `可用` row inside Antigravity 2.38.0's built-in Context Window popover and render a native-styled **Cache hit rate / 缓存命中率** row (supporting Flex and Grid layouts, dark/light themes, and live language switches).
+  - Added Chinese translations for Antigravity 2.38.0's new Context Window & Usage popover labels (`Instructions and tools`, `Free`, `Usage`, `X% used`, `X% left`, `X of Y tokens`, `Resets in ...`).
+- **Session Stats Card in Settings Dashboard (`src/components/stats/SessionStatsCard.tsx`, `src/components/stats/StatsView.tsx`, `src/index.css`)**:
+  - Migrated session performance metrics into `Settings -> Usage Stats` in a compact single-row 5-column layout: **Rounds & Steps**, **Model Time**, **Tool Call Time**, **Avg TTFT**, and **Output Speed (TPS)**, paired with per-session total tokens, cache hit rate, estimated cost, and channel breakdown.
+  - Defaults to the active conversation and supports switching among up to 30 recent sessions.
+- **Account Attribution & Multi-Account View (`scripts/aggregate-stats.cjs`, `hosts/antigravity/src/quota.ts`, `src/components/stats/StatsHeader.tsx`, `src/components/stats/StatsView.tsx`, `src/services/stats-service.ts`)**:
+  - Added local read-only multi-account recognition with optional custom aliases, per-account vs. all-device dashboard scope switching, and cycle-accurate attribution excluding unattributed legacy usage.
+- **Redesigned Desktop Installer UI & Upgraded Update Dialog (`hosts/antigravity/installer/UI/MainForm.cs`, `hosts/antigravity/scripts/update-checker.cjs`)**:
+  - Redesigned `AntiTokenSetup.exe` with a modern card-based layout, collapsible proxy drawer, and streamlined optional components (**中文翻译包**, **本地进程代理**).
+  - Upgraded the in-app update notification dialog with dark/light theme adaptation, sanitized Markdown release notes rendering, installer size display, and direct download / release page actions.
+
+### Release Notes (补充说明)
+- **Scope**: Release asset `antigravity-token-stats-v1.9.0-setup.exe` targets **Antigravity Desktop only** (IDE extension continues to build and install independently).
+- **Migration**: Existing users upgrading from earlier versions will have retired status-bar artifacts cleaned up automatically on next launch.
+
 ## [1.8.4] - 2026-12-03
 
 ### Added

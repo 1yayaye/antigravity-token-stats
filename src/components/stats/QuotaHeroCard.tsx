@@ -128,16 +128,29 @@ export const QuotaHeroCard: React.FC<{ stats: AggregatedStats }> = ({ stats }) =
         ? (metrics.monthlyCostUsd / plan.monthlyFeeUsd).toFixed(1) + 'x'
         : '∞';
 
+  const hasLiveUnexpiredPool = visibleWeeklyPools.some(cfg => metrics.pools[cfg.pool].weeklyCostUsd !== null);
+  const hasUnattributedInCycle = visibleWeeklyPools.some(cfg => Boolean(metrics.pools[cfg.pool].hasUnattributedInCycle));
+
   return (
     <section className="bento-tile quota-card-row" aria-label={t('subscriptionQuotaTitle')}>
       <div className="quota-top-meta">
         <div className="ring-info-title-row">
           <span className="ring-col-title">{t('weeklyQuota')}</span>
-          <span
-            className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"
-            title={t('liveQuotaDetected')}
-            aria-label={t('liveQuotaDetected')}
-          />
+          {hasLiveUnexpiredPool && (
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"
+              title={t('liveQuotaDetected')}
+              aria-label={t('liveQuotaDetected')}
+            />
+          )}
+          {hasUnattributedInCycle && (
+            <span
+              className="text-[10px] text-muted-foreground ml-1.5 truncate max-w-[260px]"
+              title={t('accountUnattributedHint')}
+            >
+              {t('accountUnattributedHint')}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           {detectedTier && isAutoSelected && (

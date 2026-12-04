@@ -68,6 +68,11 @@ export const UI_EXACT_MAP: Record<string, string> = {
   // Tokens, Review, Turbo stay English (developer terms)
   'Thinking tokens': '思考 Token',
   'Context window': '上下文窗口',
+  'Instructions and tools': '指令与工具',
+  'Free': '可用',
+  'Usage': '用量',
+  'No agents running': '当前无运行中的智能体',
+  'Deny and stop': '拒绝并停止',
   'Edit prompt': '编辑提示词',
   'Attach files': '附加文件',
   'Add attachment': '添加附件',
@@ -1614,6 +1619,23 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
     pattern: /^Failed to create (automation|scheduled task)\.$/i,
     replace: (_m, kind) =>
       `创建${kind.toLowerCase() === 'automation' ? '自动化任务' : '定时任务'}失败。`
+  },
+  // v2.38.0 native Context Window & Usage popover
+  {
+    pattern: /^(\d+(?:\.\d+)?)%\s*used$/i,
+    replace: '已用 $1%'
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)%\s*left$/i,
+    replace: '剩余 $1%'
+  },
+  {
+    pattern: /^([\d.,]+[KMB]?)\s+of\s+([\d.,]+[KMB]?)\s+tokens?$/i,
+    replace: '$1 / $2 tokens'
+  },
+  {
+    pattern: /^Resets in\s+(.+)$/i,
+    replace: '距离刷新 $1'
   }
 ];
 
@@ -1637,5 +1659,6 @@ export const EXCLUSION_SELECTORS = [
   '[data-testid^="shortcut-row-"]',
   '.max-w-2xl:has([data-testid^="shortcut-row-"])',
   '.max-w-2xl:has(input[placeholder="Search shortcuts..."])',
-  '#antigravity-stats-settings-content' // Already handled by Stats i18n
+  '#antigravity-stats-settings-content', // Already handled by Stats i18n
+  '[data-ag-cache-hit-row="true"]' // Managed directly by standalone injector
 ];

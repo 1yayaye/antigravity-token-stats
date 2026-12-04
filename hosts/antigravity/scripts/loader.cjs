@@ -50,6 +50,9 @@ try {
 }
 const computeStats = aggregate?.computeStats ?? null;
 const readSingleSession = aggregate?.readSingleSession ?? null;
+const recordAccountObservation = aggregate?.recordAccountObservation ?? null;
+const setAccountAlias = aggregate?.setAccountAlias ?? null;
+const getAccountsStateSnapshot = aggregate?.getAccountsStateSnapshot ?? null;
 const contract = loadModuleRelative(['./injection-contract.cjs', '../../../src/injection-contract.cjs']);
 
 const { app, BrowserWindow, webContents, ipcMain } = electron || {};
@@ -66,7 +69,6 @@ const FULL_SCAN_MIN_GAP_MS = 2000;
 const pendingSessionIds = new Set();
 let sessionTimer = null;
 const hookedWindows = new WeakSet();
-const VALID_STATUS_BAR_MODES = new Set(['detailed', 'standard', 'compact']);
 // Keep on-demand historical sessions across full-scan broadcasts so viewing a >24h
 // idle conversation does not flicker to zero whenever computeStats trims sessions.
 const pinnedSessionIds = new Set();
@@ -237,6 +239,10 @@ async function injectStatsIntoWindow(target) {
       ? rawPrefs.ui
       : {};
 
+    const accountsState = typeof getAccountsStateSnapshot === 'function'
+      ? getAccountsStateSnapshot()
+      : { activeAccountKey: null, accounts: [] };
+
     const statsPayload = (lastStats && lastStats.kpis) ? JSON.stringify(lastStats) : 'null';
     const setupScript = `
       (() => {
@@ -246,6 +252,7 @@ async function injectStatsIntoWindow(target) {
         }
         window.${contract.WINDOW_STATS_FEATURES} = ${JSON.stringify(injectedFeatures)};
         window.${contract.WINDOW_PREFS} = ${JSON.stringify(uiPrefs)};
+        window.${contract.WINDOW_ACCOUNTS} = ${JSON.stringify(accountsState)};
         window.${contract.WINDOW_REQUEST_SYNC} = (sessionId) => {
           if (window.${contract.WINDOW_SYNC_BRIDGE} && typeof window.${contract.WINDOW_SYNC_BRIDGE}.requestSync === 'function') {
             window.${contract.WINDOW_SYNC_BRIDGE}.requestSync(sessionId).catch(() => {});
@@ -272,7 +279,8 @@ async function injectStatsIntoWindow(target) {
     await wc.executeJavaScript(postScript);
     try {
       const { version } = require('./contract.json');
-      require('./update-checker.cjs').startUpdateChecks(electron, version);
+      const effectiveVersion = process.env.ANTITOKEN_TEST_CURRENT_VERSION || version;
+      require('./update-checker.cjs').startUpdateChecks(electron, effectiveVersion);
     } catch (error) {
       debugWarn('[TokenStats Update] Could not start update checks:', error.message);
     }
@@ -304,6 +312,26 @@ function broadcastUiPrefs(uiPrefs) {
     (() => {
       window.${contract.WINDOW_PREFS} = ${JSON.stringify(safePrefs)};
       window.dispatchEvent(new CustomEvent('${contract.EVENT_PREFS_UPDATED}', { detail: window.${contract.WINDOW_PREFS} }));
+      return true;
+    })()
+  `;
+  for (const wc of getAllCandidateWebContents()) {
+    if (isAntigravityMainWindow(wc)) {
+      try {
+        wc.executeJavaScript(script).catch(() => {});
+      } catch (e) {}
+    }
+  }
+}
+
+function broadcastAccountsState(accountsState) {
+  const safeState = accountsState && typeof accountsState === 'object'
+    ? accountsState
+    : { activeAccountKey: null, accounts: [] };
+  const script = `
+    (() => {
+      window.${contract.WINDOW_ACCOUNTS} = ${JSON.stringify(safeState)};
+      window.dispatchEvent(new CustomEvent('${contract.EVENT_ACCOUNTS_UPDATED}', { detail: window.${contract.WINDOW_ACCOUNTS} }));
       return true;
     })()
   `;
@@ -503,7 +531,45 @@ function init() {
     ipcMain.removeHandler(contract.IPC_REQUEST_SYNC);
   } catch (e) {}
   try {
-    ipcMain.handle(contract.IPC_REQUEST_SYNC, async (_event, payload) => {
+    ipcMain.handle(contract.IPC_REQUEST_SYNC, async (event, payload) => {
+      if (payload && typeof payload === 'object' && payload.action === contract.IPC_ACTION_ACCOUNT_OBSERVE) {
+        if (event && event.sender && !isAntigravityMainWindow(event.sender)) {
+          return { success: false, error: 'Unauthorized sender' };
+        }
+        if (typeof recordAccountObservation !== 'function') {
+          return { success: false, error: 'Attribution unavailable' };
+        }
+        try {
+          const res = recordAccountObservation(payload.observation);
+          if (!res.ignored && res.state) {
+            broadcastAccountsState(res.state);
+          }
+          if (res.changed) {
+            schedulePush('account-changed');
+          }
+          return { success: true, ...res };
+        } catch (err) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      }
+
+      if (payload && typeof payload === 'object' && payload.action === contract.IPC_ACTION_SET_ACCOUNT_ALIAS) {
+        if (event && event.sender && !isAntigravityMainWindow(event.sender)) {
+          return { success: false, error: 'Unauthorized sender' };
+        }
+        if (typeof setAccountAlias !== 'function') {
+          return { success: false, error: 'Attribution unavailable' };
+        }
+        try {
+          const state = setAccountAlias(payload.accountKey, payload.alias);
+          if (!state) return { success: false, error: 'Account not found' };
+          broadcastAccountsState(state);
+          return { success: true, state };
+        } catch (err) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      }
+
       if (payload && typeof payload === 'object' && payload.action === 'open-proxy-logs') {
         try {
           let pm = null;
@@ -522,19 +588,6 @@ function init() {
           return { success: false, error: err?.message || String(err) };
         }
         return { success: false };
-      }
-
-      if (payload && typeof payload === 'object' && payload.action === 'set-ui-pref') {
-        if (payload.key === 'statusBarDisplayMode' && VALID_STATUS_BAR_MODES.has(payload.value)) {
-          try {
-            const ui = updateUiPreference('statusBarDisplayMode', payload.value);
-            broadcastUiPrefs(ui);
-            return { success: true, ui };
-          } catch (err) {
-            return { success: false, error: err?.message || String(err) };
-          }
-        }
-        return { success: false, error: 'Invalid UI preference' };
       }
 
       const sessionId = payload?.sessionId || (typeof payload === 'string' ? payload : null);

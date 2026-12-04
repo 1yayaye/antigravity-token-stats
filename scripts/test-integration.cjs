@@ -249,15 +249,13 @@ test('Mock ASAR: full patch lifecycle, hooks injection, and unpack preservation'
     assert(hookMatches.length === 1, 'Hook must appear exactly once in dist/main.js');
     verifyUpdateAssets(asarPath);
 
-    // 2b. Conditional manifest: opting out removes the zh-pack and switches the
-    // status-bar feature off in the injected contract.json.
+    // 2b. Conditional manifest: opting out removes the zh-pack from the patched asar.
     const patchResult3 = await patch({
       resourcesDir,
       silent: true,
       skipProcessCheck: true,
       withProxy: false,
       withZhPack: false,
-      withStatusBar: false,
       minAsarSize: 500,
       devBundleFile: mockDevBundleFile
     });
@@ -266,8 +264,6 @@ test('Mock ASAR: full patch lifecycle, hooks injection, and unpack preservation'
     asar.uncacheAll();
     asar.extractAll(asarPath, verifyExtractDir3);
     assert(!fs.existsSync(path.join(verifyExtractDir3, 'dist', 'antigravity-stats', contract.ZH_PACK_FILE)), 'Excluded zh-pack must not be present in dist/antigravity-stats/');
-    const excludedMetadata = JSON.parse(fs.readFileSync(path.join(verifyExtractDir3, 'dist', 'antigravity-stats', 'contract.json'), 'utf8'));
-    assert(excludedMetadata.features?.statusBar === false, 'Excluded status bar must set features.statusBar = false in contract.json');
 
     // 3. Rollback (unpatch)
     const unpatchResult = unpatch({
@@ -420,10 +416,9 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     // 0. Unpatched state detection
     const preInspect = inspectDirJson();
     assert(preInspect.hasAsar === true && preInspect.isPatched === false, 'Inspect before patch must report unpatched');
-    assert(preInspect.zhPackInstalled === false && preInspect.statusBarInstalled === false, 'Inspect before patch must report optional components disabled');
+    assert(preInspect.zhPackInstalled === false, 'Inspect before patch must report optional components disabled');
     assert(
       preInspect.recommended?.zhPack === false &&
-      preInspect.recommended?.statusBar === false &&
       preInspect.recommended?.enableProxy === false,
       'Inspect before first install must recommend all optional checkboxes unchecked'
     );
@@ -475,15 +470,12 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     for (const file of ['loader.cjs', 'update-checker.cjs', 'contract.json', 'aggregate-stats.cjs', 'paths.cjs', 'injection-contract.cjs', 'proxy-manager.cjs', 'antigravity-stats-bundle.js', contract.ZH_PACK_FILE]) {
       assert(fs.existsSync(path.join(verifyExtractDir, 'dist', 'antigravity-stats', file)), `Missing injected asset: ${file}`);
     }
-    const csContractMetadata = JSON.parse(fs.readFileSync(path.join(verifyExtractDir, 'dist', 'antigravity-stats', 'contract.json'), 'utf8'));
-    assert(csContractMetadata.features?.statusBar === true, 'C# CLI patch must default features.statusBar to true');
     const postFullInspect = inspectDirJson();
-    assert(postFullInspect.isPatched === true && postFullInspect.zhPackInstalled === true && postFullInspect.statusBarInstalled === true && postFullInspect.proxyInstalled === true,
-      'Inspect after full patch must report zhPackInstalled and statusBarInstalled as true');
+    assert(postFullInspect.isPatched === true && postFullInspect.zhPackInstalled === true && postFullInspect.proxyInstalled === true,
+      'Inspect after full patch must report zhPackInstalled and proxyInstalled as true');
     const diskOnlyInspect = inspectDirJson(emptyPrefsFile);
     assert(
       diskOnlyInspect.recommended?.zhPack === true &&
-      diskOnlyInspect.recommended?.statusBar === true &&
       diskOnlyInspect.recommended?.enableProxy === true &&
       diskOnlyInspect.recommended?.detectedFromDisk === true,
       'Inspect without preferences.json must detect installed components on disk and pre-check them for upgrade'
@@ -529,7 +521,6 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(afterAgyUpdateInspect.isPatched === false, 'Simulated AGY update must reset isPatched to false');
     assert(
       afterAgyUpdateInspect.recommended?.zhPack === true &&
-      afterAgyUpdateInspect.recommended?.statusBar === true &&
       afterAgyUpdateInspect.recommended?.enableProxy === true &&
       afterAgyUpdateInspect.recommended?.restoredFromSaved === true &&
       afterAgyUpdateInspect.recommended?.proxyPort === 18888 &&
@@ -549,7 +540,6 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(
       afterReapplyInspect.isPatched === true &&
       afterReapplyInspect.zhPackInstalled === true &&
-      afterReapplyInspect.statusBarInstalled === true &&
       afterReapplyInspect.proxyInstalled === true,
       '--reapply must restore all previously installed components'
     );
@@ -574,20 +564,19 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(fs.readFileSync(backupPath).equals(pristineAsarBuf), 'Repeated C# patch must preserve original backup');
     verifyUpdateAssets(asarPath);
 
-    // 2b. Re-patch with --no-zh-pack --no-status-bar --no-proxy and verify preferences + --reapply respect opted-out state
+    // 2b. Re-patch with --no-zh-pack --no-proxy and verify preferences + --reapply respect opted-out state
     execFileSync(isolatedExe, [
       '--patch-dir', resourcesDir,
       '--no-proxy',
       '--no-zh-pack',
-      '--no-status-bar',
       '--min-asar-size', '500',
       '--dev-bundle', mockDevBundleFile,
       '--prefs', mockPrefsFile,
       '--no-gui'
     ], { encoding: 'utf8' });
     const postOptOutInspect = inspectDirJson();
-    assert(postOptOutInspect.isPatched === true && postOptOutInspect.zhPackInstalled === false && postOptOutInspect.statusBarInstalled === false,
-      'Inspect after opting out must report zhPackInstalled=false and statusBarInstalled=false');
+    assert(postOptOutInspect.isPatched === true && postOptOutInspect.zhPackInstalled === false,
+      'Inspect after opting out must report zhPackInstalled=false');
     fs.writeFileSync(asarPath, pristineAsarBuf);
     fs.rmSync(deployedDll, { force: true });
     fs.rmSync(deployedConfig, { force: true });
@@ -603,23 +592,9 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(
       reappliedOptOutInspect.isPatched === true &&
       reappliedOptOutInspect.zhPackInstalled === false &&
-      reappliedOptOutInspect.statusBarInstalled === false &&
       reappliedOptOutInspect.proxyInstalled === false,
       '--reapply after opting out must keep opted-out components disabled'
     );
-
-    // 2c. Legacy patch compatibility: contract.json without features object must default statusBarInstalled to true
-    const legacyExtractDir = path.join(tmpRoot, 'legacy-extract');
-    asar.uncacheAll();
-    asar.extractAll(asarPath, legacyExtractDir);
-    const legacyContractPath = path.join(legacyExtractDir, 'dist', 'antigravity-stats', 'contract.json');
-    const legacyContract = JSON.parse(fs.readFileSync(legacyContractPath, 'utf8'));
-    delete legacyContract.features;
-    fs.writeFileSync(legacyContractPath, JSON.stringify(legacyContract, null, 2), 'utf8');
-    await asar.createPackage(legacyExtractDir, asarPath);
-    const legacyInspect = inspectDirJson();
-    assert(legacyInspect.isPatched === true && legacyInspect.statusBarInstalled === true,
-      'Inspect on legacy patch lacking features block must default statusBarInstalled to true');
 
     // 3. Unpatch + proxy removal
     execFileSync(isolatedExe, [
@@ -631,7 +606,7 @@ test('Standalone C# .exe installer: mock ASAR patch, @electron/asar interop, pro
     assert(!fs.existsSync(deployedDll), 'Unpatch must remove version.dll');
     assert(!fs.existsSync(deployedConfig), 'Unpatch must remove config.json');
     const postUnpatchInspect = inspectDirJson();
-    assert(postUnpatchInspect.isPatched === false && postUnpatchInspect.zhPackInstalled === false && postUnpatchInspect.statusBarInstalled === false && postUnpatchInspect.proxyInstalled === false,
+    assert(postUnpatchInspect.isPatched === false && postUnpatchInspect.zhPackInstalled === false && postUnpatchInspect.proxyInstalled === false,
       'Inspect after unpatch must reset all installed component flags to false');
 
     // 4. Unpatch idempotency

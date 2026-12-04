@@ -88,9 +88,8 @@ async function patch(options = {}) {
   ].filter(Boolean);
   const zhPackSource = zhPackCandidates.find(p => fs.existsSync(p)) || zhPackCandidates[0];
   // Options only: the CLI entry (require.main block) parses argv into these flags, so
-  // a programmatic caller's withZhPack/withStatusBar is never vetoed by host argv.
+  // a programmatic caller's withZhPack is never vetoed by host argv.
   const includeZhPack = options.withZhPack !== false;
-  const includeStatusBar = options.withStatusBar !== false;
   if (includeZhPack && !fs.existsSync(zhPackSource)) {
     throw new Error(`Chinese translation pack not found at: ${zhPackSource}\nPlease run "npm run build:bundle" first.`);
   }
@@ -217,7 +216,7 @@ try {
     fs.writeFileSync(path.join(statsDir, 'contract.json'), JSON.stringify({
       version: JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version,
       ...contract,
-      features: { ...contract.FEATURES, statusBar: includeStatusBar },
+      features: { ...contract.FEATURES },
     }, null, 2), 'utf8');
     fs.copyFileSync(proxyManagerSource, path.join(statsDir, 'proxy-manager.cjs'));
     fs.copyFileSync(bundlePath, path.join(statsDir, 'antigravity-stats-bundle.js'));
@@ -345,7 +344,6 @@ if (require.main === module) {
     // GUI default is opt-in (installer checkboxes unchecked); CLI installs everything
     // unless explicitly excluded, mirroring the --no-proxy asymmetry (CHANGELOG 1.7.0).
     withZhPack: !process.argv.includes('--no-zh-pack'),
-    withStatusBar: !process.argv.includes('--no-status-bar'),
     proxyPort: (process.argv.find(a => a.startsWith('--proxy-port=')) || '').split('=')[1] || undefined,
     proxyType: (process.argv.find(a => a.startsWith('--proxy-type=')) || '').split('=')[1] || undefined,
   };

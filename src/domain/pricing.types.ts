@@ -24,12 +24,32 @@ export interface DetectedAccountTier {
 
 export interface LiveQuotaSummary {
   capturedAt: string;
+  /** Independent account identity hash (present even if subscription tier is unrecognized). */
+  accountKey?: string;
+  /** Runtime-only masked email for display (e.g. "m***@gmail.com"); never persisted as raw email. */
+  maskedEmail?: string;
   weeklyGemini?: CapturedQuotaBucket;
   weeklyClaude?: CapturedQuotaBucket;
   description?: string;
   detectedAccountTier?: DetectedAccountTier;
   /** Runtime-sniffed context window limits keyed by modelId when provided by host. */
   modelContextLimits?: Record<string, number>;
+}
+
+export interface AccountLedgerEntry {
+  accountKey: string;
+  alias?: string;
+  maskedEmail?: string;
+  tier?: SubscriptionTierId;
+  rawTierName?: string;
+  lastObservedAt: string;
+  weeklyGemini?: CapturedQuotaBucket;
+  weeklyClaude?: CapturedQuotaBucket;
+}
+
+export interface AccountsStateSnapshot {
+  activeAccountKey: string | null;
+  accounts: AccountLedgerEntry[];
 }
 
 export interface SubscriptionTierConfig {
@@ -42,5 +62,6 @@ export interface SubscriptionTierConfig {
 declare global {
   interface Window {
     __ANTIGRAVITY_LIVE_QUOTA__?: LiveQuotaSummary | null;
+    __ANTIGRAVITY_ACCOUNTS__?: AccountsStateSnapshot | null;
   }
 }

@@ -3,28 +3,22 @@ import ReactDOM from 'react-dom/client';
 import '../../../src/index.css';
 import { StatsView } from '../../../src/components/stats/StatsView';
 import { LanguageProvider } from '../../../src/i18n/LanguageContext';
-import { detectAntigravityTheme, syncThemeToElement } from '../../../src/services/stats-service';
+import { syncThemeToElement } from '../../../src/services/stats-service';
 import { antigravityI18n } from './i18n/antigravity-ui-i18n';
 import { startQuotaUpdates } from './quota';
-import { StatusBar } from '../../../src/components/statusbar/StatusBar';
-import type { StatusBarHostStyle } from '../../../src/components/statusbar/StatusBar';
-import type { SessionTelemetry } from '../../../src/types/telemetry';
-import { resolveModelContextLimit } from '../../../src/utils/telemetry-format';
-import { CONTAINER_POPOVER_ID, CONTAINER_STATUSBAR_ID, EVENT_LANGUAGE_CHANGED, EVENT_REQUEST_SYNC, EVENT_STATS_UPDATED, FEATURES, IPC_REQUEST_SYNC, WINDOW_LIVE_QUOTA, WINDOW_STATS_FEATURES, WINDOW_SYNC_BRIDGE } from '../../../src/injection-contract.cjs';
-import '../../../src/domain/stats.types';
+import {
+  CONTAINER_POPOVER_ID,
+  CONTAINER_STATUSBAR_ID,
+  EVENT_LANGUAGE_CHANGED,
+  EVENT_REQUEST_SYNC,
+  EVENT_STATS_UPDATED,
+  IPC_REQUEST_SYNC,
+  WINDOW_SYNC_BRIDGE,
+} from '../../../src/injection-contract.cjs';
+import type { SessionSummary } from '../../../src/domain/stats.types';
 
 let activeContainer: HTMLElement | null = null;
 let isMounting = false;
-
-// Injectable features are switchable per install (contract.json features, relayed by
-// the loader through window[WINDOW_STATS_FEATURES]). A missing global means "all on",
-// so npm dev, IDE, and older patches are unaffected.
-export function isStatsFeatureEnabled(name: keyof typeof FEATURES): boolean {
-  const features = typeof window === 'undefined'
-    ? undefined
-    : (window as unknown as Record<string, Record<string, boolean> | undefined>)[WINDOW_STATS_FEATURES];
-  return features?.[name] ?? true;
-}
 
 // Standalone injector for Antigravity 2.0 with debouncing & error guards
 export function mountStats(container: HTMLElement) {
@@ -86,12 +80,8 @@ export function unmountStats() {
 
   // Clean up any stale misplaced containers or orphan elements
   document.querySelectorAll('#antigravity-stats-settings-content, .antigravity-stats-container').forEach(el => {
-    try { el.innerHTML = ''; } catch (e) {}
+    try { el.innerHTML = ''; } catch {}
   });
-}
-
-export function removeContextPopover() {
-  document.querySelectorAll(`#antigravity-context-popover, #${CONTAINER_POPOVER_ID}`).forEach(el => el.remove());
 }
 
 export function getCurrentConversationId(): string | null {
@@ -100,40 +90,13 @@ export function getCurrentConversationId(): string | null {
   return match ? match[1] : null;
 }
 
-/**
- * Resolves the session ID owned by a given statusbar slot so split panes show
- * their own conversation instead of mirroring the active route's session.
- */
-export function resolveSessionIdForContainer(container?: HTMLElement | null): string | null {
-  if (container && typeof container.closest === 'function') {
-    const cascadeEl = container.closest('[data-cascade-id]');
-    const cascadeId = cascadeEl?.getAttribute('data-cascade-id')?.trim();
-    if (cascadeId) return cascadeId;
-
-    // A newly split empty pane lives inside [data-pane-id] without [data-cascade-id] yet;
-    // avoid inheriting the URL route's session when another pane already renders it.
-    const paneEl = container.closest('[data-pane-id]');
-    if (paneEl && typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
-      const urlSessionId = getCurrentConversationId();
-      if (urlSessionId) {
-        const activeViews = Array.from(document.querySelectorAll('[data-cascade-id]'));
-        const claimedElsewhere = activeViews.some(
-          (el) => el.getAttribute('data-cascade-id') === urlSessionId && !paneEl.contains(el)
-        );
-        if (claimedElsewhere) return null;
-      }
-    }
-  }
-  return getCurrentConversationId();
-}
-
 const lastSyncRequestBySession = new Map<string, number>();
 export function requestDataSync(sessionId?: string | null) {
   const targetSessionId = sessionId ?? null;
   if (targetSessionId) {
     const now = Date.now();
     const lastTime = lastSyncRequestBySession.get(targetSessionId) ?? 0;
-    if (now - lastTime < 100) return; // 100ms per-session heartbeat throttle
+    if (now - lastTime < 100) return; // 100ms per-session throttle
     lastSyncRequestBySession.set(targetSessionId, now);
   }
 
@@ -163,328 +126,272 @@ if (typeof window !== 'undefined') {
   window.__ANTIGRAVITY_REQUEST_SYNC__ = (sessionId?: string | null) => requestDataSync(sessionId);
 }
 
-// The stop button is the only instant "generating" hint. Our own i18n rewrites aria-labels,
-// hence both languages. It never feeds token numbers; those come from SQLite only.
-export function checkGenerationState(container?: HTMLElement | null): boolean {
-  if (typeof document === 'undefined') return false;
-  const scope: ParentNode = (container && typeof container.closest === 'function'
-    ? container.closest('[data-testid="conversation-view"], [data-pane-id], [data-testid="agent-input-box"], [data-agent-composer-root]')
-    : null) || document;
-  if (typeof scope.querySelector !== 'function') return false;
-  return Boolean(scope.querySelector(
-    'button[data-testid="input-cancel-button"], button[aria-label*="Cancel"], button[aria-label*="Stop"], button[aria-label="取消"], button[aria-label="停止"]'
-  ));
-}
+const CONTEXT_INSTRUCTIONS_LABELS = new Set(['Instructions and tools', '指令与工具']);
+const CONTEXT_FREE_LABELS = new Set(['Free', '可用', '剩余空间']);
+const NATIVE_CACHE_ROW_ATTR = 'data-ag-cache-hit-row';
 
-// A new conversation has no stats entry, and the host pushes nothing until its first model call
-// lands. This heartbeat re-reads active sessions once per second, independent of any event.
-const PILL_HEARTBEAT_MS = 1000;
-const statusbarRoots = new Map<HTMLElement, { root: ReactDOM.Root; signature: string }>();
-
-function isElementConnected(el: HTMLElement | null | undefined): el is HTMLElement {
-  return Boolean(el) && el!.isConnected !== false;
-}
-
-function pruneDisconnectedStatusBars() {
-  for (const container of Array.from(statusbarRoots.keys())) {
-    if (!isElementConnected(container)) {
-      unmountStatusBar(container);
-    }
+function resolveActiveSessionId(): string | null {
+  const routeId = getCurrentConversationId();
+  if (routeId) return routeId;
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    const cascadeEl = document.querySelector('[data-cascade-id]');
+    const cascadeId = cascadeEl?.getAttribute('data-cascade-id')?.trim();
+    if (cascadeId) return cascadeId;
   }
+  return null;
 }
 
-function getAllStatusBarContainers(): HTMLElement[] {
-  if (typeof document === 'undefined') return [];
-  const seen = new Set<HTMLElement>();
-  const add = (el: Element | null | undefined) => {
-    if (el && isElementConnected(el as HTMLElement)) {
-      seen.add(el as HTMLElement);
-    }
-  };
-  for (const container of statusbarRoots.keys()) add(container);
-  if (typeof document.querySelectorAll === 'function') {
-    document.querySelectorAll(`#${CONTAINER_STATUSBAR_ID}, [data-ag-statusbar="true"]`).forEach(add);
+function resolveSessionCacheHitRatePct(session: SessionSummary | null | undefined): number | null {
+  if (!session) return null;
+  if (session.telemetry?.token?.cacheHitRatePct != null) {
+    return session.telemetry.token.cacheHitRatePct;
   }
-  if (typeof document.getElementById === 'function') {
-    add(document.getElementById(CONTAINER_STATUSBAR_ID));
-  }
-  return Array.from(seen);
+  const cacheRead = Math.max(0, session.totalCacheReadTokens || 0);
+  const uncached = Math.max(0, session.totalInputTokens || 0);
+  const totalPrompt = cacheRead + uncached;
+  if (totalPrompt <= 0) return null;
+  return Math.round((cacheRead / totalPrompt) * 1000) / 10;
 }
 
-function stopContextPillHeartbeat() {
-  if (typeof window !== 'undefined' && window.__ANTIGRAVITY_PILL_HEARTBEAT__) {
-    clearInterval(window.__ANTIGRAVITY_PILL_HEARTBEAT__);
-    window.__ANTIGRAVITY_PILL_HEARTBEAT__ = null;
-  }
+interface TextMatch {
+  node: Node | null;
+  element: HTMLElement;
+  text: string;
 }
 
-// Probe the host's own control styling so the injected pills inherit the same text
-// color, size and weight as native Antigravity controls (e.g. the Turbo dropdown).
-// Every field is optional — when the host DOM isn't ready the pills fall back to
-// their own --ag-sb-* tokens.
-function probeHostPillStyle(container?: HTMLElement | null): StatusBarHostStyle {
-  const probe: StatusBarHostStyle = {};
-  try {
-    const anchor = container?.parentElement?.querySelector?.('button[data-testid="permissions-selector-trigger"]')
-      || document.querySelector('button[data-testid="permissions-selector-trigger"]');
-    if (anchor instanceof HTMLElement && anchor.isConnected) {
-      const cs = getComputedStyle(anchor);
-      if (cs.color) probe.textColor = cs.color;
-      if (cs.fontSize) probe.fontSize = cs.fontSize;
-      if (cs.fontWeight) probe.fontWeight = cs.fontWeight;
-    }
-    const rootCs = getComputedStyle(document.documentElement);
-    const accent = (rootCs.getPropertyValue('--primary') || rootCs.getPropertyValue('--accent-primary')).trim();
-    if (accent) probe.accentColor = accent;
-  } catch {
-    // Host styles unavailable — component defaults apply.
-  }
-  return probe;
-}
-
-const COMPOSER_MODEL_RE = /(?:^|[^a-z0-9])(gemini|claude|gpt|carbon|hydrogen|neon|orchestrator)(?:[^a-z0-9]|$)/i;
-
-// Reads the currently selected model pill in the composer footer so new conversations
-// and mid-session model switches update the context window limit before the first turn.
-function detectSelectedModelFromComposer(container: HTMLElement): string {
-  try {
-    let scope: HTMLElement | null = container.parentElement;
-    for (let depth = 0; depth < 4 && scope && scope !== document.body; depth++) {
-      const buttons = scope.querySelectorAll('button, [role="button"]');
-      for (const btn of Array.from(buttons)) {
-        if (!(btn instanceof HTMLElement)) continue;
-        if (container.contains(btn)) continue;
-        if (btn.getAttribute('data-testid') === 'permissions-selector-trigger') continue;
-        const rect = btn.getBoundingClientRect();
-        if (rect.height <= 0 || rect.height > 48) continue;
-        const text = (btn.textContent || '').trim();
-        if (text.length > 0 && text.length < 64 && COMPOSER_MODEL_RE.test(text)) {
-          return text;
+function collectTextMatches(root: Element, excludeRoot?: Element | null): TextMatch[] {
+  const matches: TextMatch[] = [];
+  if (typeof document !== 'undefined' && typeof document.createTreeWalker === 'function' && typeof NodeFilter !== 'undefined') {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let current = walker.nextNode();
+    while (current) {
+      const parent = current.parentElement;
+      if (parent && (!excludeRoot || !excludeRoot.contains(parent))) {
+        const tag = parent.tagName;
+        if (tag !== 'SCRIPT' && tag !== 'STYLE') {
+          const text = (current.nodeValue || '').trim();
+          if (text) matches.push({ node: current, element: parent, text });
         }
       }
-      scope = scope.parentElement;
+      current = walker.nextNode();
     }
-  } catch {
-    // Host DOM probing is best-effort.
+    return matches;
   }
-  return '';
-}
 
-export function mountStatusBar(container: HTMLElement) {
-  if (!container || !isStatsFeatureEnabled('statusBar')) return;
-
-  pruneDisconnectedStatusBars();
-
-  const sessionId = resolveSessionIdForContainer(container);
-  const stats = window.__ANTIGRAVITY_STATS__;
-  const session = sessionId && stats?.sessions ? stats.sessions[sessionId] : null;
-  const isGenerating = Boolean(session?.isRunning) || (Boolean(sessionId) && checkGenerationState(container));
-  const effectiveTps = session?.tps ?? null;
-
-  const selectedModel = detectSelectedModelFromComposer(container);
-  const effectiveModel = selectedModel || session?.modelName || '';
-  const liveLimits = (window as unknown as Record<string, { modelContextLimits?: Record<string, number> } | undefined>)[WINDOW_LIVE_QUOTA]?.modelContextLimits;
-  const baseUsedTokens = session?.telemetry?.context?.usedTokens ?? 0;
-  const resolvedLimit = resolveModelContextLimit(effectiveModel, baseUsedTokens, liveLimits);
-  const resolvedUsedPct = baseUsedTokens > 0
-    ? Math.min(100, Math.round((baseUsedTokens / resolvedLimit) * 100))
-    : 0;
-
-  // Server-side aggregate-stats always attaches `telemetry` to every SessionSummary;
-  // fall back to a zero-baseline only when no session data has arrived yet.
-  const telemetry: SessionTelemetry = session?.telemetry ? {
-    ...session.telemetry,
-    isStreaming: isGenerating,
-    session: {
-      ...session.telemetry.session,
-      tps: effectiveTps,
-    },
-    context: {
-      ...session.telemetry.context,
-      limitTokens: resolvedLimit,
-      usedPct: resolvedUsedPct,
-    },
-  } : {
-    sessionId: sessionId || '',
-    isStreaming: isGenerating,
-    session: {
-      rounds: 1,
-      steps: 0,
-      tps: effectiveTps,
-      modelDurationSec: 0,
-      toolDurationSec: 0,
-      ttftSec: null,
-    },
-    token: {
-      totalTokens: 0,
-      cacheHitRatePct: null,
-      uncachedInputTokens: 0,
-      cacheReadTokens: 0,
-      outputTokens: 0,
-    },
-    context: {
-      usedTokens: 0,
-      limitTokens: resolvedLimit,
-      usedPct: 0,
-      systemPromptTokens: 0,
-      toolDefinitionTokens: 0,
-      chatMessageTokens: 0,
-    },
+  // Fallback for lightweight unit-test DOM stubs without createTreeWalker
+  const walk = (el: Element) => {
+    if (excludeRoot && el === excludeRoot) return;
+    if (el.children.length === 0) {
+      const text = (el.textContent || '').trim();
+      if (text) matches.push({ node: null, element: el as HTMLElement, text });
+      return;
+    }
+    for (const child of Array.from(el.children)) walk(child);
   };
-
-  const theme = detectAntigravityTheme();
-  const lang = antigravityI18n.getLanguage();
-  const hostStyle = probeHostPillStyle(container);
-
-  // The heartbeat, mutation scans and sync events all funnel through here every
-  // second; skipping no-op renders keeps the host's event loop free enough that
-  // popover dismissal stays instant.
-  const renderSignature = JSON.stringify([telemetry, theme, lang, hostStyle]);
-
-  const existing = statusbarRoots.get(container);
-  if (existing && isElementConnected(container)) {
-    window.__ANTIGRAVITY_STATUSBAR_ROOT__ = existing.root;
-    window.__ANTIGRAVITY_STATUSBAR_CONTAINER__ = container;
-    if (existing.signature === renderSignature) return;
-    existing.signature = renderSignature;
-    window.__ANTIGRAVITY_STATUSBAR_SIGNATURE__ = renderSignature;
-    existing.root.render(
-      <React.StrictMode>
-        <div className={`antigravity-statusbar-container ${theme}`}>
-          <StatusBar
-            telemetry={telemetry}
-            lang={lang}
-            theme={theme}
-            hostStyle={hostStyle}
-          />
-        </div>
-      </React.StrictMode>
-    );
-    return;
-  }
-
-  if (existing) {
-    unmountStatusBar(container);
-  }
-
-  container.innerHTML = '';
-  const root = ReactDOM.createRoot(container);
-  statusbarRoots.set(container, { root, signature: renderSignature });
-  window.__ANTIGRAVITY_STATUSBAR_ROOT__ = root;
-  window.__ANTIGRAVITY_STATUSBAR_CONTAINER__ = container;
-  window.__ANTIGRAVITY_STATUSBAR_SIGNATURE__ = renderSignature;
-
-  root.render(
-    <React.StrictMode>
-      <div className={`antigravity-statusbar-container ${theme}`}>
-        <StatusBar
-          telemetry={telemetry}
-          lang={lang}
-          theme={theme}
-          hostStyle={hostStyle}
-        />
-      </div>
-    </React.StrictMode>
-  );
+  walk(root);
+  return matches;
 }
 
-export function unmountStatusBar(targetContainer?: HTMLElement) {
-  if (targetContainer) {
-    const entry = statusbarRoots.get(targetContainer);
-    if (entry) {
-      try {
-        entry.root.unmount();
-      } catch {
-        // Ignore unmount races during host teardown
+function setMatchText(match: TextMatch, nextText: string): void {
+  if (match.node) {
+    match.node.nodeValue = nextText;
+  } else {
+    match.element.textContent = nextText;
+  }
+}
+
+function styleLeadingDot(container: Element): void {
+  const candidates = container.querySelectorAll('span, div, svg');
+  for (const node of Array.from(candidates)) {
+    const el = node as HTMLElement;
+    if (el.children.length === 0 && (el.textContent || '').trim() === '') {
+      el.style.backgroundColor = '#34b8ac';
+      el.style.opacity = '1';
+      return;
+    }
+  }
+  if (container.children.length === 0 && (container.textContent || '').trim() === '') {
+    const el = container as HTMLElement;
+    el.style.backgroundColor = '#34b8ac';
+    el.style.opacity = '1';
+  }
+}
+
+function findDirectChildContaining(parent: Element, target: Element): HTMLElement | null {
+  let cur: Element | null = target;
+  while (cur && cur.parentElement !== parent) {
+    cur = cur.parentElement;
+  }
+  return cur && cur.parentElement === parent ? (cur as HTMLElement) : null;
+}
+
+function updateExistingCacheRow(container: Element, labelText: string, valueText: string): boolean {
+  const existing = container.querySelectorAll(`[${NATIVE_CACHE_ROW_ATTR}="true"]`);
+  if (existing.length === 0) return false;
+  for (const el of Array.from(existing)) {
+    const labelEl = (el.getAttribute('data-ag-cache-hit-label') === 'true'
+      ? el
+      : el.querySelector('[data-ag-cache-hit-label="true"]')) as HTMLElement | null;
+    if (labelEl) {
+      const matches = collectTextMatches(labelEl);
+      if (matches.length > 0) setMatchText(matches[0], labelText);
+      else labelEl.textContent = labelText;
+    }
+    const valueEl = (el.getAttribute('data-ag-cache-hit-value') === 'true'
+      ? el
+      : el.querySelector('[data-ag-cache-hit-value="true"]')) as HTMLElement | null;
+    if (valueEl) {
+      const matches = collectTextMatches(valueEl);
+      if (matches.length > 0) setMatchText(matches[matches.length - 1], valueText);
+      else valueEl.textContent = valueText;
+    }
+  }
+  return true;
+}
+
+/**
+ * Injects a native-styled "Cache hit rate" row directly under the "Free" row inside
+ * Antigravity 2.38+'s built-in Context Window popover by cloning the host's own row/grid markup.
+ */
+export function injectNativeContextCacheHitRow(): boolean {
+  if (typeof document === 'undefined' || !document.body) return false;
+
+  const sessionId = resolveActiveSessionId();
+  const session = sessionId ? window.__ANTIGRAVITY_STATS__?.sessions?.[sessionId] : null;
+  const cacheHitPct = resolveSessionCacheHitRatePct(session);
+  const isZh = antigravityI18n.getLanguage() === 'zh';
+  const labelText = isZh ? '缓存命中率' : 'Cache hit rate';
+  const valueText = cacheHitPct != null ? `${cacheHitPct}%` : '--';
+
+  const statsRoot = document.getElementById('antigravity-stats-settings-content');
+  const allMatches = collectTextMatches(document.body, statsRoot);
+  let injected = false;
+
+  for (const instrMatch of allMatches) {
+    if (!CONTEXT_INSTRUCTIONS_LABELS.has(instrMatch.text)) continue;
+
+    // Walk up 1..5 levels to find the smallest common container holding both Instructions and Free.
+    let listContainer: HTMLElement | null = null;
+    let freeMatch: TextMatch | null = null;
+    let cursor: HTMLElement | null = instrMatch.element;
+    for (let depth = 0; depth < 5 && cursor && cursor !== document.body; depth++) {
+      const parent: HTMLElement | null = cursor.parentElement;
+      if (parent && parent !== document.body && parent.children.length >= 2) {
+        const subMatches = collectTextMatches(parent, statsRoot);
+        const foundFree = subMatches.find((m) => CONTEXT_FREE_LABELS.has(m.text));
+        if (foundFree) {
+          listContainer = parent;
+          freeMatch = foundFree;
+          break;
+        }
       }
-      statusbarRoots.delete(targetContainer);
-      if (window.__ANTIGRAVITY_STATUSBAR_CONTAINER__ === targetContainer) {
-        const nextEntry = statusbarRoots.entries().next().value;
-        window.__ANTIGRAVITY_STATUSBAR_CONTAINER__ = nextEntry ? nextEntry[0] : null;
-        window.__ANTIGRAVITY_STATUSBAR_ROOT__ = nextEntry ? nextEntry[1].root : null;
-        window.__ANTIGRAVITY_STATUSBAR_SIGNATURE__ = nextEntry ? nextEntry[1].signature : undefined;
+      cursor = parent;
+    }
+
+    if (!listContainer || !freeMatch) continue;
+
+    if (sessionId && !session) {
+      requestDataSync(sessionId);
+    }
+
+    if (updateExistingCacheRow(listContainer, labelText, valueText)) {
+      injected = true;
+      continue;
+    }
+
+    const freeDirectChild = findDirectChildContaining(listContainer, freeMatch.element);
+    if (!freeDirectChild) continue;
+
+    const freeRowMatches = collectTextMatches(freeDirectChild);
+    const hasValueInsideRow = freeRowMatches.length >= 2;
+
+    if (hasValueInsideRow) {
+      // Layout A: Single wrapper element per row (e.g. flex justify-between).
+      const cacheRow = freeDirectChild.cloneNode(true) as HTMLElement;
+      cacheRow.setAttribute(NATIVE_CACHE_ROW_ATTR, 'true');
+      styleLeadingDot(cacheRow);
+
+      const clonedMatches = collectTextMatches(cacheRow);
+      const labelMatch = clonedMatches.find((m) => CONTEXT_FREE_LABELS.has(m.text)) || clonedMatches[0];
+      const valueMatch = clonedMatches[clonedMatches.length - 1];
+      if (labelMatch) {
+        labelMatch.element.setAttribute('data-ag-cache-hit-label', 'true');
+        setMatchText(labelMatch, labelText);
       }
-    }
-    return;
-  }
-
-  stopContextPillHeartbeat();
-  const unmountedRoots = new Set<ReactDOM.Root>();
-  for (const entry of statusbarRoots.values()) {
-    try {
-      entry.root.unmount();
-    } catch {
-      // Ignore unmount races during host teardown
-    }
-    unmountedRoots.add(entry.root);
-  }
-  statusbarRoots.clear();
-
-  if (window.__ANTIGRAVITY_STATUSBAR_ROOT__ && !unmountedRoots.has(window.__ANTIGRAVITY_STATUSBAR_ROOT__)) {
-    try {
-      window.__ANTIGRAVITY_STATUSBAR_ROOT__.unmount();
-    } catch {
-      // Ignore unmount races during host teardown
-    }
-  }
-  window.__ANTIGRAVITY_STATUSBAR_ROOT__ = null;
-  window.__ANTIGRAVITY_STATUSBAR_CONTAINER__ = null;
-  window.__ANTIGRAVITY_STATUSBAR_SIGNATURE__ = undefined;
-}
-
-function getActiveSessionIds(containers: HTMLElement[]): string[] {
-  const ids = new Set<string>();
-  for (const container of containers) {
-    const sessionId = resolveSessionIdForContainer(container);
-    if (sessionId) ids.add(sessionId);
-  }
-  const routeId = getCurrentConversationId();
-  if (routeId && ids.size === 0) {
-    ids.add(routeId);
-  }
-  return Array.from(ids);
-}
-
-export function refreshStatusBar() {
-  pruneDisconnectedStatusBars();
-  const containers = getAllStatusBarContainers();
-  for (const container of containers) {
-    mountStatusBar(container);
-  }
-}
-
-function refreshContextPill() {
-  pruneDisconnectedStatusBars();
-  const containers = getAllStatusBarContainers();
-  if (containers.length === 0 && !document.getElementById('antigravity-context-usage-pill')) {
-    stopContextPillHeartbeat();
-    return;
-  }
-  for (const sessionId of getActiveSessionIds(containers)) {
-    requestDataSync(sessionId);
-  }
-  refreshStatusBar();
-}
-
-export function startContextPillHeartbeat() {
-  if (window.__ANTIGRAVITY_PILL_HEARTBEAT__) return;
-  window.__ANTIGRAVITY_PILL_HEARTBEAT__ = setInterval(refreshContextPill, PILL_HEARTBEAT_MS);
-}
-
-let lastKnownConversationSignature = '';
-export function checkConversationRoute() {
-  const containers = getAllStatusBarContainers();
-  const routeId = getCurrentConversationId();
-  const activeIds = getActiveSessionIds(containers);
-  const signature = `${routeId ?? ''}|${activeIds.join(',')}`;
-  if (signature !== lastKnownConversationSignature) {
-    lastKnownConversationSignature = signature;
-    if (activeIds.length > 0) {
-      for (const sessionId of activeIds) requestDataSync(sessionId);
+      if (valueMatch && valueMatch !== labelMatch) {
+        valueMatch.element.setAttribute('data-ag-cache-hit-value', 'true');
+        setMatchText(valueMatch, valueText);
+      }
+      freeDirectChild.after(cacheRow);
     } else {
+      // Layout B: Flat CSS Grid where label and value (and optional leading dot) are sibling cells.
+      const siblings = Array.from(listContainer.children) as HTMLElement[];
+      const freeIdx = siblings.indexOf(freeDirectChild);
+      if (freeIdx < 0) continue;
+
+      const valCell = siblings[freeIdx + 1] || null;
+      const prevCell = freeIdx > 0 ? siblings[freeIdx - 1] : null;
+      const hasSeparateDotCell = Boolean(
+        prevCell && prevCell.children.length <= 1 && (prevCell.textContent || '').trim() === ''
+      );
+
+      const cellsToClone: HTMLElement[] = [];
+      if (hasSeparateDotCell && prevCell) cellsToClone.push(prevCell);
+      cellsToClone.push(freeDirectChild);
+      if (valCell) cellsToClone.push(valCell);
+
+      const anchor = valCell || freeDirectChild;
+      let insertAfter: HTMLElement = anchor;
+
+      cellsToClone.forEach((origCell, idx) => {
+        const clone = origCell.cloneNode(true) as HTMLElement;
+        clone.setAttribute(NATIVE_CACHE_ROW_ATTR, 'true');
+
+        if (hasSeparateDotCell && idx === 0) {
+          styleLeadingDot(clone);
+        } else if (origCell === freeDirectChild) {
+          if (!hasSeparateDotCell) styleLeadingDot(clone);
+          const clonedMatches = collectTextMatches(clone);
+          const lbl = clonedMatches.find((m) => CONTEXT_FREE_LABELS.has(m.text)) || clonedMatches[0];
+          if (lbl) {
+            lbl.element.setAttribute('data-ag-cache-hit-label', 'true');
+            setMatchText(lbl, labelText);
+          } else {
+            clone.setAttribute('data-ag-cache-hit-label', 'true');
+            clone.textContent = labelText;
+          }
+        } else if (origCell === valCell) {
+          const clonedMatches = collectTextMatches(clone);
+          const val = clonedMatches[clonedMatches.length - 1];
+          if (val) {
+            val.element.setAttribute('data-ag-cache-hit-value', 'true');
+            setMatchText(val, valueText);
+          } else {
+            clone.setAttribute('data-ag-cache-hit-value', 'true');
+            clone.textContent = valueText;
+          }
+        }
+
+        insertAfter.after(clone);
+        insertAfter = clone;
+      });
+    }
+
+    injected = true;
+  }
+
+  return injected;
+}
+
+let lastKnownConversationId: string | null = null;
+export function checkConversationRoute() {
+  const routeId = getCurrentConversationId();
+  if (routeId !== lastKnownConversationId) {
+    lastKnownConversationId = routeId;
+    if (routeId) {
       requestDataSync(routeId);
     }
-    refreshStatusBar();
+    injectNativeContextCacheHitRow();
   }
 }
 
@@ -494,7 +401,7 @@ export function checkConversationRoute() {
 // pruned on each scan so closed modals do not accumulate.
 const navRestoreListeners = new Map<Element, () => void>();
 
-// Auto-injection DOM observer for Antigravity 2.0 Settings Modal & Sidebar Shortcut
+// Auto-injection DOM observer for Antigravity 2.0 Settings Modal & native Context Window popover
 export function initAntigravitySettingsInjector() {
   if (window.__ANTIGRAVITY_OBSERVER__) {
     window.__ANTIGRAVITY_OBSERVER__.disconnect();
@@ -504,15 +411,16 @@ export function initAntigravitySettingsInjector() {
     clearTimeout(window.__ANTIGRAVITY_SCAN_TIMER__);
     window.__ANTIGRAVITY_SCAN_TIMER__ = null;
   }
+  if (window.__ANTIGRAVITY_PILL_HEARTBEAT__) {
+    clearInterval(window.__ANTIGRAVITY_PILL_HEARTBEAT__);
+    window.__ANTIGRAVITY_PILL_HEARTBEAT__ = null;
+  }
   unmountStats();
-  unmountStatusBar();
 
-  // Clean up any stale misplaced containers, buttons, toasts and modal overlays
-  // from prior injections (older bundles exposed a floating dashboard + toast).
-  document.querySelectorAll(`#antigravity-stats-nav-btn, #antigravity-stats-sidebar-btn, #antigravity-stats-content, #antigravity-stats-settings-content, #antigravity-stats-modal-overlay, #antigravity-stats-toast, #antigravity-context-usage-pill, #${CONTAINER_STATUSBAR_ID}, [data-ag-statusbar="true"], #${CONTAINER_POPOVER_ID}`).forEach(el => el.remove());
+  // Clean up any stale containers from prior injections (including retired statusbar nodes)
+  document.querySelectorAll(`#antigravity-stats-nav-btn, #antigravity-stats-sidebar-btn, #antigravity-stats-content, #antigravity-stats-settings-content, #antigravity-stats-modal-overlay, #antigravity-stats-toast, #antigravity-context-usage-pill, #${CONTAINER_STATUSBAR_ID}, [data-ag-statusbar="true"], #${CONTAINER_POPOVER_ID}, [${NATIVE_CACHE_ROW_ATTR}="true"]`).forEach(el => el.remove());
 
   const scanAndInject = () => {
-    pruneDisconnectedStatusBars();
     for (const btn of navRestoreListeners.keys()) {
       if (!btn.isConnected) navRestoreListeners.delete(btn);
     }
@@ -684,50 +592,9 @@ export function initAntigravitySettingsInjector() {
       existingSidebarBtn.remove();
     }
 
-    // 2. Hook into Turbo button in every chat input footer (Status Bar); skipped
-    // entirely (no container, no heartbeat) when the feature is switched off.
-    if (!isStatsFeatureEnabled('statusBar')) return;
-    const turboButtons: HTMLElement[] = typeof document.querySelectorAll === 'function'
-      ? Array.from(document.querySelectorAll('button[data-testid="permissions-selector-trigger"]')) as HTMLElement[]
-      : [document.querySelector('button[data-testid="permissions-selector-trigger"]') as HTMLElement | null].filter(
-          (el): el is HTMLElement => Boolean(el)
-        );
-
-    for (const turboBtn of turboButtons) {
-      if (turboBtn.closest?.('[data-testid="aux-pane-floating-composer"]')) continue;
-      if (turboBtn && turboBtn.parentElement) {
-        const parent = turboBtn.parentElement;
-        if (parent.contains(turboBtn)) {
-          let container = parent.querySelector(`#${CONTAINER_STATUSBAR_ID}, [data-ag-statusbar="true"]`) as HTMLElement | null;
-          if (!container) {
-            container = document.createElement('div');
-            container.id = CONTAINER_STATUSBAR_ID;
-            container.setAttribute('data-ag-statusbar', 'true');
-            container.className = 'antigravity-statusbar-slot relative inline-flex items-center';
-            turboBtn.before(container);
-          }
-          const sessionId = resolveSessionIdForContainer(container);
-          if (sessionId && !window.__ANTIGRAVITY_STATS__?.sessions?.[sessionId]) {
-            requestDataSync(sessionId);
-          }
-          mountStatusBar(container);
-          startContextPillHeartbeat();
-        }
-      }
-    }
+    // 2. Inject cache hit rate row into Antigravity 2.38+ native Context Window popover
+    injectNativeContextCacheHitRow();
   };
-
-  if (!document.getElementById('antigravity-pill-keyframes')) {
-    const style = document.createElement('style');
-    style.id = 'antigravity-pill-keyframes';
-    style.textContent = `
-      @keyframes antigravity-pill-spin {
-        0% { transform: rotate(-90deg); }
-        100% { transform: rotate(270deg); }
-      }
-    `;
-    document.head.appendChild(style);
-  }
 
   const prevListeners = window.__ANTIGRAVITY_STATS_LISTENER__;
   if (prevListeners && typeof prevListeners === 'object') {
@@ -738,7 +605,7 @@ export function initAntigravitySettingsInjector() {
   }
 
   const onStatsUpdated: EventListener = () => {
-    refreshStatusBar();
+    injectNativeContextCacheHitRow();
   };
   // Host UI translation follows the stats UI language. The guard stops the echo
   // loop: antigravityI18n.setLanguage re-dispatches this same event.
@@ -747,14 +614,10 @@ export function initAntigravitySettingsInjector() {
     if (detail?.lang && antigravityI18n.getLanguage() !== detail.lang) {
       antigravityI18n.setLanguage(detail.lang as 'en' | 'zh');
     }
+    injectNativeContextCacheHitRow();
   };
   const onFocus: EventListener = () => {
-    const activeIds = getActiveSessionIds(getAllStatusBarContainers());
-    if (activeIds.length > 0) {
-      for (const sessionId of activeIds) requestDataSync(sessionId);
-    } else {
-      requestDataSync(getCurrentConversationId());
-    }
+    requestDataSync(getCurrentConversationId());
   };
 
   window.addEventListener(EVENT_STATS_UPDATED, onStatsUpdated);
@@ -773,7 +636,7 @@ export function initAntigravitySettingsInjector() {
 
   const observer = new MutationObserver(debouncedScanAndInject);
   window.__ANTIGRAVITY_OBSERVER__ = observer;
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind', 'data-state'] });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'] });
 
   // Start UI translation if Chinese is selected
@@ -800,9 +663,7 @@ if (typeof window !== 'undefined') {
     init: initAntigravitySettingsInjector,
     initAntigravitySettingsInjector,
     i18n: antigravityI18n,
-    mountStatusBar,
-    unmountStatusBar,
-    refreshStatusBar,
+    injectNativeContextCacheHitRow,
   };
   window.AntigravityStats = api;
   // Delay assignment after module evaluation in case Rollup re-assigns global

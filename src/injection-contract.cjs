@@ -21,6 +21,7 @@ module.exports = {
   WINDOW_REQUEST_SYNC: '__ANTIGRAVITY_REQUEST_SYNC__',
   WINDOW_SYNC_BRIDGE: '__ANTIGRAVITY_SYNC_BRIDGE__',
   WINDOW_LIVE_QUOTA: '__ANTIGRAVITY_LIVE_QUOTA__',
+  WINDOW_ACCOUNTS: '__ANTIGRAVITY_ACCOUNTS__',
   WINDOW_PREFS: '__ANTIGRAVITY_PREFS__',
   WINDOW_API: 'AntigravityStats',
 
@@ -28,9 +29,12 @@ module.exports = {
   // Intentionally the same string: the renderer can also request a sync without the bridge.
   IPC_REQUEST_SYNC: 'antigravity:request-sync',
   EVENT_REQUEST_SYNC: 'antigravity:request-sync',
+  IPC_ACTION_ACCOUNT_OBSERVE: 'account-observe',
+  IPC_ACTION_SET_ACCOUNT_ALIAS: 'set-account-alias',
 
   EVENT_STATS_UPDATED: 'antigravity:stats-updated',
   EVENT_QUOTA_UPDATED: 'antigravity:quota-updated',
+  EVENT_ACCOUNTS_UPDATED: 'antigravity:accounts-updated',
   EVENT_LANGUAGE_CHANGED: 'antigravity:language-changed',
   EVENT_PREFS_UPDATED: 'antigravity:prefs-updated',
 
@@ -59,9 +63,8 @@ module.exports = {
   // a missing global means "all features on".
   WINDOW_STATS_FEATURES: '__ANTIGRAVITY_STATS_FEATURES__',
 
-  // Single source for every contract.json features payload. Installing without
-  // --no-status-bar keeps the status-bar widget on.
-  FEATURES: { statusBar: true },
+  // Single source for every contract.json features payload.
+  FEATURES: {},
 
   // <style> element the bundle build inlines its CSS into.
   STYLE_ELEMENT_ID: 'antigravity-stats-styles',

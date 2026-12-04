@@ -41,7 +41,7 @@ Seamlessly integrated into the UI (**Settings → Usage Stats**) via native app.
 
 #### Update notifications
 
-The desktop client checks GitHub Releases 10 seconds after its first main-window load, then every 6 hours. A newer stable release with an uploaded installer shows a **Download update / Later** dialog. **Download update** opens the matching `.exe` in your default browser; run it and click **Install / Update Patch** to upgrade. **Later**, closing the dialog, or pressing Esc defers the reminder until the next launch. Each version is shown once per launch, in Chinese or English according to your system language.
+The desktop client checks GitHub Releases 10 seconds after its first main-window load, then every 6 hours. A newer stable release with an uploaded installer opens an update window showing the release notes with **View Release Notes**, **Direct Download**, and **Later** actions. **View Release Notes** opens the validated GitHub Release page in your default browser, while **Direct Download** opens the matching `.exe` installer directly; run it and click **Install / Update Patch** to upgrade. **Later**, closing the window, or pressing Esc defers the reminder until the next launch. Each version is shown once per launch, in Chinese or English according to your system language.
 
 Existing installations need one manual upgrade to a build containing this feature. Checks send no usage data or transcripts. If GitHub is unavailable or rate-limits requests, the client logs the failure and tries again at the next scheduled check.
 

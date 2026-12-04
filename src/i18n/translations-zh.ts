@@ -69,10 +69,20 @@ export const zhTranslations: Record<string, string> = {
 
   // Theme & Window
   switchLanguage: '切换语言',
-  statusBarModeDetailed: '状态栏：详细',
-  statusBarModeStandard: '状态栏：标准',
-  statusBarModeCompact: '状态栏：简洁',
-  statusBarModeToggleTitle: '切换输入框状态栏显示（详细三胶囊 / 标准精简三胶囊 / 简洁仅上下文圆环）',
+
+  // 会话统计卡片
+  sessionStatsTitle: '会话统计',
+  sessionRunningTag: '运行中',
+  sessionCurrentTag: '当前',
+  sessionSelectLabel: '选择会话',
+  sessionRoundsSteps: '对话轮次',
+  sessionModelTime: '模型用时',
+  sessionToolTime: '工具调用用时',
+  sessionAvgTtft: '首 Token 平均 (TTFT)',
+  sessionOutputSpeed: '正文输出速度 (TPS)',
+  sessionTotalTokens: '本会话消耗',
+  sessionCacheHitRate: '缓存命中率',
+  sessionEstCost: '预估费用',
 
   // Subscription & Quota
   subscriptionQuotaTitle: '订阅额度与官方 API 价值',
@@ -123,4 +133,17 @@ export const zhTranslations: Record<string, string> = {
   proxyCopyLogPath: '复制',
   proxyCopied: '已复制',
   proxyOpenLogDir: '打开目录',
+
+  // 账号识别与多账号视角
+  accountScopeLabel: '账号筛选范围',
+  accountScopeAll: '全部设备',
+  accountScopeCurrent: '当前账号',
+  accountSnapshotsTitle: '已识别账号',
+  accountActiveTag: '当前',
+  accountLastObserved: '上次观测',
+  accountAliasPlaceholder: '输入备注（如 Pro 主号）',
+  accountAliasSave: '保存',
+  accountUnattributedHint: '已排除本周期未归属历史消耗，下周重置后完全精准',
+  accountSnapshotsEmpty: '暂未记录到账号',
+  accountSnapshotsNote: '仅展示上次登录的本地只读快照，不后台轮询',
 };

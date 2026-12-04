@@ -425,7 +425,6 @@ function encodeFieldVarint(fieldNum, value) {
       },
       './quota': { startQuotaUpdates: () => {} },
       '../../../src/components/stats/StatsView': { StatsView: () => null },
-      '../../../src/components/statusbar/StatusBar': { StatusBar: () => null },
       '../../../src/services/stats-service': {
         detectAntigravityTheme: () => ({ mode: 'dark' }),
         syncThemeToElement: () => {},
@@ -475,7 +474,7 @@ function encodeFieldVarint(fieldNum, value) {
   }
 }
 
-// 9. standalone.tsx injects independent StatusBar widgets into every split pane with per-pane session resolution
+// 9. standalone.tsx injects and updates the cache hit rate row inside v2.38+ native Context Window popover
 {
   const savedWindow = global.window;
   const savedDocument = global.document;
@@ -484,267 +483,171 @@ function encodeFieldVarint(fieldNum, value) {
   const savedNavigator = global.navigator;
   const savedCssHook = require.extensions['.css'];
 
-  const matchSelector = (el, part) => {
-    const p = part.trim();
-    if (!p) return false;
-    if (p.startsWith('#')) return el.id === p.slice(1);
-    const bracketIdx = p.indexOf('[');
-    let tagPart = bracketIdx >= 0 ? p.slice(0, bracketIdx) : p;
-    if (tagPart && el.tagName !== tagPart.toUpperCase()) return false;
-    const attrMatches = [...p.matchAll(/\[([^=\]]+)(?:="([^"]*)")?\]/g)];
-    return attrMatches.every(([, attr, val]) => {
-      const actual = el.getAttribute(attr);
-      return val === undefined ? actual !== null : actual === val;
-    });
-  };
-
-  const matchesAnySelector = (el, sel) => sel.split(',').some((s) => matchSelector(el, s));
-
-  const createPaneNode = (tagName = 'div') => {
-    const attrs = {};
-    const classSet = new Set();
-    const el = {
-      tagName: tagName.toUpperCase(),
-      id: '',
-      className: '',
-      innerHTML: '',
-      style: {},
+  const createDomNode = (tag, text = '') => {
+    const attrs = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
       children: [],
       parentElement: null,
-      get isConnected() {
-        return el.tagName === 'BODY' || (el.parentElement ? el.parentElement.isConnected : false);
-      },
-      classList: {
-        add: (...names) => names.forEach((n) => classSet.add(n)),
-        remove: (...names) => names.forEach((n) => classSet.delete(n)),
-        contains: (n) => classSet.has(n),
-      },
-      setAttribute: (k, v) => {
-        attrs[k] = String(v);
-        if (k === 'id') el.id = String(v);
-      },
-      getAttribute: (k) => (k === 'id' ? el.id || null : (k in attrs ? attrs[k] : null)),
-      appendChild: (child) => {
-        child.parentElement = el;
-        el.children.push(child);
+      textContent: text,
+      style: {},
+      setAttribute(name, val) { attrs.set(name, String(val)); },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+      hasAttribute(name) { return attrs.has(name); },
+      appendChild(child) {
+        child.parentElement = this;
+        this.children.push(child);
         return child;
       },
-      before: (sibling) => {
-        if (!el.parentElement) return;
-        const siblings = el.parentElement.children;
-        const idx = siblings.indexOf(el);
-        sibling.parentElement = el.parentElement;
-        if (idx >= 0) siblings.splice(idx, 0, sibling);
-        else siblings.push(sibling);
+      after(sibling) {
+        if (!this.parentElement) return;
+        const idx = this.parentElement.children.indexOf(this);
+        sibling.parentElement = this.parentElement;
+        this.parentElement.children.splice(idx + 1, 0, sibling);
       },
-      remove: () => {
-        if (!el.parentElement) return;
-        el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
-        el.parentElement = null;
-      },
-      contains: (target) => target === el || el.children.some((c) => c.contains(target)),
-      closest: (sel) => {
-        let cur = el;
+      contains(target) {
+        let cur = target;
         while (cur) {
-          if (matchesAnySelector(cur, sel)) return cur;
+          if (cur === this) return true;
           cur = cur.parentElement;
         }
-        return null;
+        return false;
       },
-      querySelectorAll: (sel) => {
+      cloneNode(deep) {
+        const clone = createDomNode(this.tagName, this.textContent);
+        for (const [k, v] of attrs.entries()) clone.setAttribute(k, v);
+        if (deep) {
+          for (const child of this.children) clone.appendChild(child.cloneNode(true));
+        }
+        return clone;
+      },
+      querySelectorAll(selector) {
+        const parts = selector.split(',').map((s) => s.trim());
         const out = [];
-        const walk = (node) => {
-          for (const child of node.children) {
-            if (matchesAnySelector(child, sel)) out.push(child);
-            walk(child);
+        const walk = (el) => {
+          for (const c of el.children) {
+            const matched = parts.some((p) => {
+              const attrMatch = p.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+              if (attrMatch) return c.getAttribute(attrMatch[1]) === attrMatch[2];
+              return c.tagName.toLowerCase() === p.toLowerCase();
+            });
+            if (matched) out.push(c);
+            walk(c);
           }
         };
-        walk(el);
+        walk(this);
         return out;
       },
-      querySelector: (sel) => el.querySelectorAll(sel)[0] || null,
+      querySelector(selector) {
+        return this.querySelectorAll(selector)[0] || null;
+      },
+      remove() {
+        if (!this.parentElement) return;
+        const idx = this.parentElement.children.indexOf(this);
+        if (idx >= 0) this.parentElement.children.splice(idx, 1);
+        this.parentElement = null;
+      },
     };
-    return el;
+    return node;
+  };
+
+  const makeRow = (label, value) => {
+    const row = createDomNode('div');
+    const left = createDomNode('div');
+    const dot = createDomNode('span', '');
+    const lbl = createDomNode('span', label);
+    left.appendChild(dot);
+    left.appendChild(lbl);
+    const val = createDomNode('span', value);
+    row.appendChild(left);
+    row.appendChild(val);
+    return row;
   };
 
   try {
     delete global.window;
     require.extensions['.css'] = () => {};
 
-    const body = createPaneNode('body');
+    const body = createDomNode('body');
+    const popover = createDomNode('div');
+    const list = createDomNode('div');
+    list.appendChild(makeRow('Instructions and tools', '29.6K'));
+    list.appendChild(makeRow('对话操作', '58.6K'));
+    list.appendChild(makeRow('Free', '423.8K'));
+    popover.appendChild(list);
+    body.appendChild(popover);
 
-    const buildSplitPane = (paneId, cascadeId) => {
-      const pane = createPaneNode('div');
-      pane.setAttribute('data-pane-id', paneId);
-      let host = pane;
-      if (cascadeId) {
-        const conv = createPaneNode('div');
-        conv.setAttribute('data-testid', 'conversation-view');
-        conv.setAttribute('data-cascade-id', cascadeId);
-        pane.appendChild(conv);
-        host = conv;
-      }
-      const footerActions = createPaneNode('div');
-      const turboBtn = createPaneNode('button');
-      turboBtn.setAttribute('data-testid', 'permissions-selector-trigger');
-      footerActions.appendChild(turboBtn);
-      host.appendChild(footerActions);
-      body.appendChild(pane);
-      return { pane, footerActions, turboBtn };
-    };
-
-    const leftPane = buildSplitPane('pane-1', 'session-left');
-    const rightPane = buildSplitPane('pane-2', 'session-right');
-    const emptyPane = buildSplitPane('pane-3', null);
-
-    global.document = {
-      head: createPaneNode('head'),
-      body,
-      documentElement: createPaneNode('html'),
-      createElement: (tag) => createPaneNode(tag),
-      getElementById: (id) => body.querySelector(`#${id}`) || global.document.head.querySelector(`#${id}`),
-      querySelector: (sel) => body.querySelector(sel),
-      querySelectorAll: (sel) => body.querySelectorAll(sel),
-    };
+    let currentLang = 'zh';
     global.MutationObserver = class {
       observe() {}
       disconnect() {}
-      takeRecords() { return []; }
     };
     global.localStorage = { getItem: () => null, setItem: () => {} };
-    global.navigator = { language: 'en-US' };
-
-    const renderedProps = new Map();
-    const unmountedContainers = [];
-    const makeTelemetry = (sessionId, usedTokens, tps) => ({
-      sessionId,
-      isStreaming: false,
-      session: { rounds: 3, steps: 10, tps, modelDurationSec: 5, toolDurationSec: 1, ttftSec: 0.4 },
-      token: { totalTokens: 5000, cacheHitRatePct: 80, uncachedInputTokens: 1000, cacheReadTokens: 4000, outputTokens: 200 },
-      context: { usedTokens, limitTokens: 256000, usedPct: Math.round((usedTokens / 256000) * 100), systemPromptTokens: 0, toolDefinitionTokens: 0, chatMessageTokens: usedTokens },
-    });
+    global.navigator = { language: 'zh-CN' };
+    global.document = {
+      body,
+      documentElement: createDomNode('html'),
+      head: createDomNode('head'),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: (tag) => createDomNode(tag),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
 
     const standaloneMod = loadTsModule(path.join(repoRoot, 'hosts', 'antigravity', 'src', 'standalone.tsx'), {
       '../../../src/index.css': {},
       './i18n/antigravity-ui-i18n': {
         antigravityI18n: {
           start: () => {},
-          getLanguage: () => 'en',
-          setLanguage: () => {},
+          getLanguage: () => currentLang,
+          setLanguage: (l) => { currentLang = l; },
         },
       },
       './quota': { startQuotaUpdates: () => () => {} },
       '../../../src/components/stats/StatsView': { StatsView: () => null },
-      '../../../src/components/statusbar/StatusBar': { StatusBar: (props) => props },
       '../../../src/services/stats-service': {
         detectAntigravityTheme: () => 'dark',
         syncThemeToElement: () => {},
       },
-      'react': {
-        StrictMode: 'StrictMode',
-        createElement: (type, props, ...children) => ({ type, props: { ...(props || {}), children } }),
-      },
-      'react-dom/client': {
-        createRoot: (container) => ({
-          render: (node) => {
-            const findStatusBar = (vnode) => {
-              if (!vnode || typeof vnode !== 'object') return null;
-              if (typeof vnode.type === 'function' && vnode.type.name === 'StatusBar') return vnode.props;
-              const kids = vnode.props?.children || [];
-              for (const k of Array.isArray(kids) ? kids : [kids]) {
-                const hit = findStatusBar(k);
-                if (hit) return hit;
-              }
-              return null;
-            };
-            renderedProps.set(container, findStatusBar(node));
-          },
-          unmount: () => {
-            unmountedContainers.push(container);
-          },
-        }),
-      },
+      'react': { StrictMode: 'StrictMode', createElement: () => ({}) },
+      'react-dom/client': { createRoot: () => ({ render: () => {}, unmount: () => {} }) },
     });
 
-    const syncRequests = [];
     global.window = {
-      location: { pathname: '/c/session-left' },
+      location: { pathname: '/c/session-cache-1' },
       addEventListener: () => {},
       removeEventListener: () => {},
       dispatchEvent: () => {},
-      getComputedStyle: () => ({ getPropertyValue: () => '' }),
-      __ANTIGRAVITY_SYNC_BRIDGE__: {
-        requestSync: async (payload) => {
-          syncRequests.push(payload?.sessionId ?? null);
-          return { success: true };
-        },
-      },
       __ANTIGRAVITY_STATS__: {
         sessions: {
-          'session-left': {
-            modelName: 'gemini-3.8-flash',
-            tps: 111,
-            telemetry: makeTelemetry('session-left', 64000, 111),
-          },
-          'session-right': {
-            modelName: 'gemini-3.8-flash',
-            tps: 222,
-            telemetry: makeTelemetry('session-right', 128000, 222),
+          'session-cache-1': {
+            totalInputTokens: 1000,
+            totalCacheReadTokens: 9000,
+            telemetry: { token: { cacheHitRatePct: 90 } },
           },
         },
       },
     };
 
-    try {
-      standaloneMod.initAntigravitySettingsInjector();
-      assert.strictEqual(renderedProps.size, 3, `Expected 3 split panes to render statusbar widgets, got ${renderedProps.size}`);
+    const injected = standaloneMod.injectNativeContextCacheHitRow();
+    assert.strictEqual(injected, true, 'Must inject cache hit row into native Context Window popover');
+    assert.strictEqual(list.children.length, 4, 'Must insert exactly one row after Free');
+    const cacheRow = list.children[3];
+    assert.strictEqual(cacheRow.getAttribute('data-ag-cache-hit-row'), 'true');
+    assert.strictEqual(cacheRow.querySelector('[data-ag-cache-hit-label="true"]').textContent, '缓存命中率');
+    assert.strictEqual(cacheRow.querySelector('[data-ag-cache-hit-value="true"]').textContent, '90%');
 
-      const leftSlot = leftPane.footerActions.children[0];
-      const rightSlot = rightPane.footerActions.children[0];
-      const emptySlot = emptyPane.footerActions.children[0];
-      assert.strictEqual(leftSlot.getAttribute('data-ag-statusbar'), 'true');
-      assert.strictEqual(rightSlot.getAttribute('data-ag-statusbar'), 'true');
-      assert.strictEqual(emptySlot.getAttribute('data-ag-statusbar'), 'true');
-      assert.strictEqual(leftPane.footerActions.children[1], leftPane.turboBtn, 'Slot must be inserted before turboBtn in left pane');
-      assert.strictEqual(rightPane.footerActions.children[1], rightPane.turboBtn, 'Slot must be inserted before turboBtn in right pane');
-      assert.strictEqual(emptyPane.footerActions.children[1], emptyPane.turboBtn, 'Slot must be inserted before turboBtn in empty pane');
+    // Re-running updates in place without duplicating rows and respects language switches
+    currentLang = 'en';
+    global.window.__ANTIGRAVITY_STATS__.sessions['session-cache-1'].telemetry.token.cacheHitRatePct = 94.5;
+    standaloneMod.injectNativeContextCacheHitRow();
+    assert.strictEqual(list.children.length, 4, 'Re-injection must not duplicate cache hit row');
+    assert.strictEqual(cacheRow.querySelector('[data-ag-cache-hit-label="true"]').textContent, 'Cache hit rate');
+    assert.strictEqual(cacheRow.querySelector('[data-ag-cache-hit-value="true"]').textContent, '94.5%');
 
-      assert.strictEqual(renderedProps.get(leftSlot).telemetry.sessionId, 'session-left');
-      assert.strictEqual(renderedProps.get(leftSlot).telemetry.session.tps, 111);
-      assert.strictEqual(renderedProps.get(leftSlot).telemetry.context.usedPct, 25);
-
-      assert.strictEqual(renderedProps.get(rightSlot).telemetry.sessionId, 'session-right');
-      assert.strictEqual(renderedProps.get(rightSlot).telemetry.session.tps, 222);
-      assert.strictEqual(renderedProps.get(rightSlot).telemetry.context.usedPct, 50);
-
-      assert.strictEqual(renderedProps.get(emptySlot).telemetry.sessionId, '', 'New empty split pane must not inherit session-left');
-      assert.strictEqual(renderedProps.get(emptySlot).telemetry.context.usedPct, 0, 'New empty split pane must render 0%');
-
-      // Per-pane streaming state isolation: cancel button in leftPane must not mark rightPane streaming
-      const cancelBtn = createPaneNode('button');
-      cancelBtn.setAttribute('data-testid', 'input-cancel-button');
-      leftPane.footerActions.appendChild(cancelBtn);
-      standaloneMod.refreshStatusBar();
-      assert.strictEqual(renderedProps.get(leftSlot).telemetry.isStreaming, true, 'Pane with cancel button must be marked streaming');
-      assert.strictEqual(renderedProps.get(rightSlot).telemetry.isStreaming, false, 'Sibling pane without cancel button must stay idle');
-      assert.strictEqual(renderedProps.get(emptySlot).telemetry.isStreaming, false, 'Empty pane must stay idle');
-
-      // Route/pane change syncs every active split-pane session
-      standaloneMod.checkConversationRoute();
-      assert.deepStrictEqual(syncRequests, ['session-left', 'session-right']);
-
-      // Closing the last-mounted pane prunes its root and clears the detached container reference
-      assert.strictEqual(global.window.__ANTIGRAVITY_STATUSBAR_CONTAINER__, emptySlot);
-      emptyPane.pane.remove();
-      standaloneMod.refreshStatusBar();
-      assert.deepStrictEqual(unmountedContainers, [emptySlot], 'Closed split pane root must be unmounted on prune');
-      assert.notStrictEqual(global.window.__ANTIGRAVITY_STATUSBAR_CONTAINER__, emptySlot, 'Detached container must not stay pinned on window');
-      assert.strictEqual(global.window.__ANTIGRAVITY_STATUSBAR_CONTAINER__.isConnected, true);
-
-      console.log('PASS: standalone.tsx injects independent split-pane status bars, isolates streaming, and prunes closed panes');
-    } finally {
-      standaloneMod.unmountStatusBar();
-    }
+    console.log('PASS: standalone.tsx injects and updates native Context Window cache hit rate row');
   } finally {
     if (savedWindow === undefined) delete global.window; else global.window = savedWindow;
     if (savedDocument === undefined) delete global.document; else global.document = savedDocument;

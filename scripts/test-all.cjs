@@ -134,7 +134,7 @@ test('Standalone has DOM race condition and hot re-injection guards', () => {
 
   assert(standaloneCode.includes('!parent.contains(modelsBtn)'), 'Should check parent containment');
   assert(standaloneCode.includes("!parent.contains(modelsBtn) || modal.querySelector('#antigravity-stats-nav-btn')"), 'Should re-verify DOM before button insertion');
-  assert(standaloneCode.includes('aux-pane-floating-composer'), 'Should skip statusbar mount inside floating composer');
+  assert(standaloneCode.includes('injectNativeContextCacheHitRow'), 'Should inject cache hit rate row into native Context Window popover');
   assert(standaloneCode.includes('removeEventListener(EVENT_STATS_UPDATED'), 'Hot re-injection must unbind previous stats listener to avoid React #321');
   assert(standaloneCode.includes('__ANTIGRAVITY_PILL_HEARTBEAT__'), 'Hot re-injection must clear previous bundle heartbeat timer');
   assert(standaloneCode.includes('__ANTIGRAVITY_SCAN_TIMER__'), 'Hot re-injection must clear pending scan debounce timer');
@@ -496,75 +496,16 @@ test('paths.cjs readPreferences and updateUiPreference preserve sibling installe
   try {
     assert(Object.keys(readPreferences(prefsPath)).length === 0, 'Missing preferences.json must return empty object');
     fs.writeFileSync(prefsPath, JSON.stringify({
-      installer: { zhPack: true, statusBar: true, enableProxy: true, proxyPort: 7890 },
+      installer: { zhPack: true, enableProxy: true, proxyPort: 7890 },
     }, null, 2), 'utf8');
 
-    const ui = updateUiPreference('statusBarDisplayMode', 'standard', prefsPath);
-    assert(ui.statusBarDisplayMode === 'standard', 'updateUiPreference must return updated ui object');
+    const ui = updateUiPreference('theme', 'dark', prefsPath);
+    assert(ui.theme === 'dark', 'updateUiPreference must return updated ui object');
 
     const stored = readPreferences(prefsPath);
-    assert(stored.ui?.statusBarDisplayMode === 'standard', 'UI preference must be saved');
+    assert(stored.ui?.theme === 'dark', 'UI preference must be saved');
     assert(stored.installer?.zhPack === true, 'Existing installer section must be preserved');
     assert(stored.installer?.proxyPort === 7890, 'Existing installer proxyPort must be preserved');
-  } finally {
-    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
-  }
-});
-
-test('loader.cjs IPC set-ui-pref validates, persists to preferences.json, and broadcasts updates', () => {
-  const os = require('node:os');
-  const { spawnSync } = require('node:child_process');
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-loader-prefs-'));
-  const prefsPath = path.join(tmpRoot, 'preferences.json');
-  try {
-    const script = `
-      const assert = require('node:assert');
-      const Module = require('node:module');
-      const contract = require('./src/injection-contract.cjs');
-      const handlers = {};
-      const executed = [];
-      const fakeWc = {
-        isDestroyed: () => false,
-        getType: () => 'window',
-        getURL: () => 'https://127.0.0.1:4321/main',
-        executeJavaScript: async (code) => { executed.push(code); return true; },
-      };
-      const fakeElectron = {
-        app: { on: () => {}, isReady: () => false, whenReady: () => Promise.resolve() },
-        BrowserWindow: { getAllWindows: () => [] },
-        webContents: { getAllWebContents: () => [fakeWc] },
-        ipcMain: {
-          removeHandler: () => {},
-          handle: (ch, fn) => { handlers[ch] = fn; },
-        },
-      };
-      const origLoad = Module._load;
-      Module._load = function (request, parent, isMain) {
-        if (request === 'electron') return fakeElectron;
-        return origLoad.apply(this, arguments);
-      };
-      (async () => {
-        require('./hosts/antigravity/scripts/loader.cjs');
-        const handler = handlers[contract.IPC_REQUEST_SYNC];
-        assert(typeof handler === 'function', 'IPC_REQUEST_SYNC handler must be registered');
-        const bad = await handler(null, { action: 'set-ui-pref', key: 'statusBarDisplayMode', value: 'bogus' });
-        assert.strictEqual(bad.success, false, 'Invalid mode must be rejected');
-        const ok = await handler(null, { action: 'set-ui-pref', key: 'statusBarDisplayMode', value: 'compact' });
-        assert.strictEqual(ok.success, true, 'Valid mode must succeed');
-        assert.strictEqual(ok.ui.statusBarDisplayMode, 'compact');
-        const saved = require('./hosts/antigravity/scripts/paths.cjs').readPreferences(process.env.ANTIGRAVITY_PREFS_PATH);
-        assert.strictEqual(saved.ui.statusBarDisplayMode, 'compact');
-        assert(executed.some(s => s.includes(contract.WINDOW_PREFS) && s.includes(contract.EVENT_PREFS_UPDATED) && s.includes('"compact"')), 'Must broadcast EVENT_PREFS_UPDATED');
-        process.exit(0);
-      })().catch((err) => { console.error(err); process.exit(1); });
-    `;
-    const result = spawnSync(process.execPath, ['-e', script], {
-      cwd: path.join(__dirname, '..'),
-      encoding: 'utf8',
-      timeout: 10000,
-      env: { ...process.env, ANTIGRAVITY_PREFS_PATH: prefsPath, ANTIGRAVITY_DATA_DIR: tmpRoot },
-    });
-    assert(result.status === 0, `Loader IPC prefs test failed: ${result.stderr || result.stdout}`);
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }

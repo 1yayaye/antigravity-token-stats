@@ -123,34 +123,6 @@ namespace AntiTokenSetup.Services
             }
         }
 
-        // Reads dist/antigravity-stats/contract.json from a patched app.asar to inspect
-        // features.statusBar. Older patches lacked features and always enabled the
-        // widget, so missing entries or fields fall back to true (matching standalone.tsx).
-        public static bool ReadStatusBarEnabled(string asarPath)
-        {
-            if (!File.Exists(asarPath)) return true;
-            try
-            {
-                using (var fs = new FileStream(asarPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                {
-                    var (root, dataBaseOffset) = ReadArchiveHeader(fs);
-                    var entry = FindFileEntry(root, "dist/antigravity-stats/contract.json");
-                    if (entry == null || JsonHelper.GetBool(entry, "unpacked"))
-                    {
-                        return true;
-                    }
-                    byte[] bytes = ReadFileBytesFromArchive(fs, dataBaseOffset, entry, "dist/antigravity-stats/contract.json");
-                    var dict = JsonHelper.DeserializeObject(Utf8NoBom.GetString(bytes));
-                    var features = JsonHelper.GetObject(dict, "features");
-                    return features == null || JsonHelper.GetBool(features, "statusBar", fallback: true);
-                }
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
         private static Dictionary<string, object> FindFileEntry(Dictionary<string, object> root, string relativePath)
         {
             var files = JsonHelper.GetObject(root, "files");
@@ -178,7 +150,6 @@ namespace AntiTokenSetup.Services
             bool skipDevRedirect = false,
             string devBundleOverride = null,
             bool includeZhPack = true,
-            bool statusBarEnabled = true,
             Action<string> log = null)
         {
             resourcesDir = EnvironmentDetector.NormalizeDirectoryPath(resourcesDir);
@@ -253,9 +224,6 @@ namespace AntiTokenSetup.Services
                     {
                         injectedMap[assetName] = EmbeddedAssets.ReadBytes(assetName);
                     }
-                    // The injected contract.json must reflect this install's feature
-                    // selection so the loader relays it to the UI.
-                    injectedMap["contract.json"] = Utf8NoBom.GetBytes(SerializeContractWithFeatures(statusBarEnabled));
 
                     // Update dist/main.js and dist/preload.js entries in place, and populate dist/antigravity-stats/
                     var replacedInDist = new Dictionary<string, byte[]>(StringComparer.Ordinal)
@@ -863,18 +831,6 @@ namespace AntiTokenSetup.Services
                 ["blockSize"] = IntegrityBlockSize,
                 ["blocks"] = blocks
             };
-        }
-
-        // Reads the embedded contract.json, writes the install's feature selection into
-        // its features block, and re-serializes it so the injected payload always
-        // matches what the loader relays to the UI.
-        private static string SerializeContractWithFeatures(bool statusBarEnabled)
-        {
-            var dict = JsonHelper.DeserializeObject(Utf8NoBom.GetString(EmbeddedAssets.ReadBytes("contract.json")));
-            var features = JsonHelper.GetObject(dict, "features") ?? new Dictionary<string, object>(StringComparer.Ordinal);
-            features["statusBar"] = statusBarEnabled;
-            dict["features"] = features;
-            return JsonHelper.SerializePretty(dict);
         }
 
         private static string InjectMainHook(string mainContent, ContractData contract)

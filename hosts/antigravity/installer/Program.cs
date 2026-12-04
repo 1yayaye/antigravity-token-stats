@@ -147,11 +147,9 @@ namespace AntiTokenSetup
                         ["hasBackup"] = info.HasBackup,
                         ["proxyInstalled"] = info.ProxyInstalled,
                         ["zhPackInstalled"] = info.ZhPackInstalled,
-                        ["statusBarInstalled"] = info.StatusBarInstalled,
                         ["recommended"] = new System.Collections.Generic.Dictionary<string, object>
                         {
                             ["zhPack"] = rec.ZhPack,
-                            ["statusBar"] = rec.StatusBar,
                             ["enableProxy"] = rec.EnableProxy,
                             ["proxyHost"] = rec.ProxyHost,
                             ["proxyPort"] = rec.ProxyPort,
@@ -188,7 +186,6 @@ namespace AntiTokenSetup
                 // Optional components default to on for CLI installs (the GUI checkboxes
                 // default to unchecked), matching the proxy GUI/CLI asymmetry.
                 bool noZhPack = HasFlag(args, "--no-zh-pack");
-                bool noStatusBar = HasFlag(args, "--no-status-bar");
                 bool skipDevRedirect = HasFlag(args, "--skip-dev-redirect");
                 string devBundleOverride = GetArgValue(args, "--dev-bundle");
 
@@ -257,7 +254,6 @@ namespace AntiTokenSetup
                         skipDevRedirect: skipDevRedirect,
                         devBundleOverride: devBundleOverride,
                         includeZhPack: saved.ZhPack,
-                        statusBarEnabled: saved.StatusBar,
                         log: Console.WriteLine);
 
                     string rootDir = Path.GetDirectoryName(targetResourcesDir) ?? "";
@@ -304,7 +300,6 @@ namespace AntiTokenSetup
                         skipDevRedirect: skipDevRedirect,
                         devBundleOverride: devBundleOverride,
                         includeZhPack: !noZhPack,
-                        statusBarEnabled: !noStatusBar,
                         log: Console.WriteLine);
 
                     var prevSaved = PreferencesStore.LoadInstallerPreferences(prefsOverride);
@@ -323,7 +318,6 @@ namespace AntiTokenSetup
                     PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
                     {
                         ZhPack = !noZhPack,
-                        StatusBar = !noStatusBar,
                         EnableProxy = !noProxy,
                         ProxyHost = host,
                         ProxyPort = port,

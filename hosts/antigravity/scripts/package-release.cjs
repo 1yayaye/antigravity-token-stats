@@ -54,6 +54,11 @@ const exeName = `antigravity-token-stats-v${pkg.version}-setup.exe`;
 const releaseExePath = path.join(distReleaseDir, exeName);
 fs.copyFileSync(compiledExe, releaseExePath);
 
+// Clean intermediate C# build folders so dist-release/ holds the single runnable installer.
+const installerDir = path.join(projectRoot, 'hosts', 'antigravity', 'installer');
+fs.rmSync(path.join(installerDir, 'bin'), { recursive: true, force: true });
+fs.rmSync(path.join(installerDir, 'obj'), { recursive: true, force: true });
+
 const stats = fs.statSync(releaseExePath);
 const sizeMb = (stats.size / (1024 * 1024)).toFixed(2);
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AggregatedStats } from '../../domain/stats.types';
 import {
+  AccountsStateSnapshot,
   DetectedAccountTier,
   LiveQuotaSummary,
   SubscriptionTierConfig,
@@ -11,7 +12,14 @@ import {
   QuotaCycleMetrics,
   SUBSCRIPTION_PRESETS,
 } from '../../services/pricing-service';
-import { EVENT_QUOTA_UPDATED, WINDOW_LIVE_QUOTA } from '../../injection-contract.cjs';
+import {
+  EVENT_ACCOUNTS_UPDATED,
+  EVENT_QUOTA_UPDATED,
+  IPC_ACTION_SET_ACCOUNT_ALIAS,
+  WINDOW_ACCOUNTS,
+  WINDOW_LIVE_QUOTA,
+  WINDOW_SYNC_BRIDGE,
+} from '../../injection-contract.cjs';
 
 const TIER_STORAGE_KEY = 'antigravity_selected_tier';
 const TIER_OVERRIDE_KEY = 'antigravity_tier_override';
@@ -73,6 +81,9 @@ export function resolveEffectiveTier(
 
 export interface QuotaMetrics {
   liveQuota: LiveQuotaSummary | null;
+  accountsState: AccountsStateSnapshot | null;
+  activeAccountKey: string | null;
+  setAccountAlias: (accountKey: string, alias: string) => Promise<void>;
   selectedTier: SubscriptionTierId;
   detectedTier: DetectedAccountTier | null;
   isAutoSelected: boolean;
@@ -90,6 +101,10 @@ export function useQuotaMetrics(stats: AggregatedStats): QuotaMetrics {
     // Resolved through the contract constant; the literal-key declare lives in pricing.types.ts.
     return (window as unknown as Record<string, LiveQuotaSummary | null | undefined>)[WINDOW_LIVE_QUOTA] || null;
   });
+  const [accountsState, setAccountsState] = useState<AccountsStateSnapshot | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return (window as unknown as Record<string, AccountsStateSnapshot | null | undefined>)[WINDOW_ACCOUNTS] || null;
+  });
   const [savedTier, setSavedTier] = useState<SubscriptionTierId>(readSavedTier);
   const [override, setOverride] = useState<TierOverrideRecord | null>(readSavedOverride);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -103,9 +118,17 @@ export function useQuotaMetrics(stats: AggregatedStats): QuotaMetrics {
     const handleQuotaUpdated = () => {
       setLiveQuota((window as unknown as Record<string, LiveQuotaSummary | null | undefined>)[WINDOW_LIVE_QUOTA] || null);
     };
+    const handleAccountsUpdated = () => {
+      setAccountsState((window as unknown as Record<string, AccountsStateSnapshot | null | undefined>)[WINDOW_ACCOUNTS] || null);
+    };
     window.addEventListener(EVENT_QUOTA_UPDATED, handleQuotaUpdated);
+    window.addEventListener(EVENT_ACCOUNTS_UPDATED, handleAccountsUpdated);
     handleQuotaUpdated();
-    return () => window.removeEventListener(EVENT_QUOTA_UPDATED, handleQuotaUpdated);
+    handleAccountsUpdated();
+    return () => {
+      window.removeEventListener(EVENT_QUOTA_UPDATED, handleQuotaUpdated);
+      window.removeEventListener(EVENT_ACCOUNTS_UPDATED, handleAccountsUpdated);
+    };
   }, []);
 
   const detectedTier = liveQuota?.detectedAccountTier ?? null;
@@ -161,8 +184,29 @@ export function useQuotaMetrics(stats: AggregatedStats): QuotaMetrics {
     }
   };
 
+  const activeAccountKey = liveQuota?.accountKey ?? accountsState?.activeAccountKey ?? null;
+
+  const setAccountAlias = async (accountKey: string, alias: string) => {
+    if (typeof window === 'undefined') return;
+    const bridge = (window as unknown as Record<string, any>)[WINDOW_SYNC_BRIDGE];
+    if (!bridge || typeof bridge.requestSync !== 'function') return;
+    try {
+      const res = await bridge.requestSync({
+        action: IPC_ACTION_SET_ACCOUNT_ALIAS,
+        accountKey,
+        alias,
+      });
+      if (res?.state) {
+        setAccountsState(res.state);
+      }
+    } catch {}
+  };
+
   return {
     liveQuota,
+    accountsState,
+    activeAccountKey,
+    setAccountAlias,
     selectedTier,
     detectedTier,
     isAutoSelected,

@@ -10,28 +10,89 @@ const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'hosts/antigravity/scripts/update-checker.cjs'), 'utf8');
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 
-function release(tag = 'v1.10.0') {
+function release(tag = 'v1.10.0', body = '### Highlights\n- **Visible notes** with `code`') {
   const name = `antigravity-token-stats-v${tag.replace(/^v/, '')}-setup.exe`;
   return {
-    tag_name: tag, draft: false, prerelease: false,
-    assets: [{ name, state: 'uploaded', size: 1234,
-      browser_download_url: `https://github.com/1yayaye/antigravity-token-stats/releases/download/${tag}/${name}` }],
+    tag_name: tag,
+    html_url: `https://github.com/1yayaye/antigravity-token-stats/releases/tag/${tag}`,
+    published_at: '2026-12-03T10:00:00Z',
+    body,
+    draft: false,
+    prerelease: false,
+    assets: [{
+      name,
+      state: 'uploaded',
+      size: 2_516_582,
+      browser_download_url: `https://github.com/1yayaye/antigravity-token-stats/releases/download/${tag}/${name}`,
+    }],
   };
 }
 
-function harness() {
+function harness({ useBrowserWindow = false } = {}) {
   let timerId = 0;
   const h = {
-    timers: new Map(), requests: [], notices: [], downloads: [], warnings: [],
-    release: release(), status: 200, choice: 1, languages: ['en-US'],
+    timers: new Map(), requests: [], notices: [], windows: [], downloads: [], warnings: [],
+    release: release(), status: 200, choice: 2, windowAction: 'later', languages: ['en-US'],
+    isDark: true, autoRespondWindow: true,
   };
   h.fetch = async () => ({ ok: h.status === 200, status: h.status, json: async () => h.release });
+
+  class MockBrowserWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.destroyed = false;
+      this.shown = false;
+      this.loadedUrl = null;
+      this.html = '';
+      this.windowOpenHandler = null;
+      this.webContents = new EventEmitter();
+      this.webContents.setWindowOpenHandler = (fn) => { this.windowOpenHandler = fn; };
+      h.windows.push(this);
+    }
+    isDestroyed() { return this.destroyed; }
+    show() { this.shown = true; }
+    close() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.emit('closed');
+    }
+    destroy() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.emit('closed');
+    }
+    async loadURL(url) {
+      this.loadedUrl = url;
+      const prefix = 'data:text/html;charset=utf-8,';
+      if (url.startsWith(prefix)) this.html = decodeURIComponent(url.slice(prefix.length));
+      this.emit('ready-to-show');
+      if (!h.autoRespondWindow) return;
+      queueMicrotask(() => {
+        if (this.destroyed) return;
+        if (h.windowAction === 'escape') {
+          this.webContents.emit('before-input-event', {}, { key: 'Escape' });
+        } else if (h.windowAction === 'close') {
+          this.close();
+        } else if (h.windowAction) {
+          let prevented = false;
+          this.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, `antitoken-action://${h.windowAction}`);
+          this.lastPrevented = prevented;
+        }
+      });
+    }
+  }
+
   h.electron = {
     app: Object.assign(new EventEmitter(), { getPreferredSystemLanguages: () => h.languages }),
     net: { fetch: async (url, options) => { h.requests.push({ url, options }); return h.fetch(url, options); } },
     dialog: { showMessageBox: async options => { h.notices.push(options); return { response: h.choice }; } },
     shell: { openExternal: async url => { h.downloads.push(url); } },
+    nativeTheme: { get shouldUseDarkColors() { return h.isDark; } },
   };
+  if (useBrowserWindow) {
+    h.electron.BrowserWindow = MockBrowserWindow;
+  }
   const module = { exports: {} };
   h.context = {
     module, AbortController,
@@ -42,6 +103,7 @@ function harness() {
     console: { warn: (...args) => h.warnings.push(args.join(' ')) },
   };
   vm.runInNewContext(source, h.context, { filename: 'update-checker.cjs' });
+  h.exports = module.exports;
   h.start = (version = '1.9.0') => module.exports.startUpdateChecks(h.electron, version);
   h.fire = async ms => {
     const [id, timer] = [...h.timers].find(([, item]) => item.ms === ms) || [];
@@ -90,6 +152,7 @@ for (const version of ['v1.10.0', 'v2.0.0', '1.10.0']) {
     await h.fire(10_000);
     assert.equal(h.notices.length, 1);
     assert.match(h.notices[0].detail, /1\.9\.0/);
+    assert.match(h.notices[0].detail, /Visible notes/);
     assert.match(h.notices[0].message, new RegExp(version.replace(/^v/, '').replaceAll('.', '\\.')));
   });
 }
@@ -131,6 +194,10 @@ test('ignores malformed release metadata', async () => {
 });
 
 for (const [name, change] of [
+  ['missing html_url', r => { delete r.html_url; }],
+  ['foreign html_url', r => { r.html_url = 'https://example.com/releases/tag/v1.10.0'; }],
+  ['insecure html_url', r => { r.html_url = r.html_url.replace('https:', 'http:'); }],
+  ['foreign repo html_url', r => { r.html_url = r.html_url.replace('1yayaye/', 'other/'); }],
   ['missing asset', r => { r.assets = []; }],
   ['upload in progress', r => { r.assets[0].state = 'open'; }],
   ['empty installer', r => { r.assets[0].size = 0; }],
@@ -140,7 +207,7 @@ for (const [name, change] of [
   ['foreign repository', r => { r.assets[0].browser_download_url = r.assets[0].browser_download_url.replace('1yayaye/', 'other/'); }],
   ['local file URL', r => { r.assets[0].browser_download_url = 'file:///C:/setup.exe'; }],
 ]) {
-  test(`rejects missing or untrusted installer: ${name}`, async () => {
+  test(`rejects missing or untrusted release URLs/installer: ${name}`, async () => {
     const h = harness();
     change(h.release);
     h.start();
@@ -196,35 +263,102 @@ test('aborts after 15 seconds and prevents overlapping requests', async () => {
   assert.equal(h.warnings.length, 1);
 });
 
-for (const choice of [1, -1]) {
-  test(`Later/close/Esc never download (response ${choice})`, async () => {
+for (const choice of [2, -1]) {
+  test(`fallback dialog Later/close/Esc never open URLs (response ${choice})`, async () => {
     const h = harness();
     h.choice = choice;
     h.start();
     await h.fire(10_000);
-    assert.equal(h.notices[0].cancelId, 1);
-    assert.equal(h.notices[0].defaultId, 1);
+    assert.equal(h.notices[0].cancelId, 2);
+    assert.equal(h.notices[0].defaultId, 2);
     await h.fire(SIX_HOURS);
     assert.equal(h.notices.length, 1);
     assert.equal(h.downloads.length, 0);
   });
 }
 
-test('opens only the validated installer URL after Download', async () => {
-  const h = harness();
-  h.choice = 0;
-  h.start();
-  await h.fire(10_000);
-  assert.deepEqual(h.downloads, [h.release.assets[0].browser_download_url]);
+test('fallback dialog opens release page on primary button and installer on secondary button', async () => {
+  const h1 = harness();
+  h1.choice = 0;
+  h1.start();
+  await h1.fire(10_000);
+  assert.deepEqual(h1.downloads, [h1.release.html_url]);
+
+  const h2 = harness();
+  h2.choice = 1;
+  h2.start();
+  await h2.fire(10_000);
+  assert.deepEqual(h2.downloads, [h2.release.assets[0].browser_download_url]);
 });
 
-test('uses the preferred system language for the native prompt', async () => {
+test('uses the preferred system language for the fallback prompt', async () => {
   const h = harness();
   h.languages = ['zh-CN', 'en-US'];
   h.start();
   await h.fire(10_000);
   assert.match(h.notices[0].message, /发现新版本 v1\.10\.0/);
-  assert.equal(h.notices[0].buttons.join('/'), '下载更新/稍后');
+  assert.equal(h.notices[0].buttons.join('/'), '前往发布页查看公告/直接下载安装器/稍后');
+});
+
+test('BrowserWindow renders sanitized release notes with hardened webPreferences and opens release page', async () => {
+  const h = harness({ useBrowserWindow: true });
+  h.languages = ['zh-CN'];
+  h.windowAction = 'release';
+  h.release = release('v1.10.0', '### 更新内容\n- 修复 **同步** 与 `<script>alert(1)</script>` 渲染');
+  h.start();
+  await h.fire(10_000);
+
+  assert.equal(h.windows.length, 1);
+  const win = h.windows[0];
+  assert.equal(win.options.webPreferences.nodeIntegration, false);
+  assert.equal(win.options.webPreferences.contextIsolation, true);
+  assert.equal(win.options.webPreferences.sandbox, true);
+  assert.equal(win.options.webPreferences.javascript, false);
+  assert.equal(win.windowOpenHandler().action, 'deny');
+  assert.equal(win.shown, true);
+  assert.match(win.html, /发现新版本 v1\.10\.0/);
+  assert.match(win.html, /<h3>更新内容<\/h3>/);
+  assert.match(win.html, /<strong>同步<\/strong>/);
+  assert.match(win.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(win.html, /<script>/);
+  assert.deepEqual(h.downloads, [h.release.html_url]);
+});
+
+test('BrowserWindow direct download opens validated installer URL', async () => {
+  const h = harness({ useBrowserWindow: true });
+  h.windowAction = 'download';
+  h.start();
+  await h.fire(10_000);
+  assert.deepEqual(h.downloads, [h.release.assets[0].browser_download_url]);
+});
+
+for (const action of ['later', 'escape', 'close']) {
+  test(`BrowserWindow ${action} dismisses without opening external URLs`, async () => {
+    const h = harness({ useBrowserWindow: true });
+    h.windowAction = action;
+    h.start();
+    await h.fire(10_000);
+    assert.equal(h.windows.length, 1);
+    assert.equal(h.downloads.length, 0);
+  });
+}
+
+test('BrowserWindow ignores untrusted navigations and closes cleanly on will-quit', async () => {
+  const h = harness({ useBrowserWindow: true });
+  h.autoRespondWindow = false;
+  h.start();
+  const pending = h.fire(10_000);
+  await new Promise(setImmediate);
+  assert.equal(h.windows.length, 1);
+  const win = h.windows[0];
+  let prevented = false;
+  win.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, 'https://evil.example/');
+  assert.equal(prevented, true);
+  assert.equal(win.destroyed, false);
+  h.electron.app.emit('will-quit');
+  await pending;
+  assert.equal(win.destroyed, true);
+  assert.equal(h.downloads.length, 0);
 });
 
 test('waiting for the user has no network timeout and cannot open duplicate dialogs', async () => {
@@ -241,7 +375,7 @@ test('waiting for the user has no network timeout and cannot open duplicate dial
   assert.equal([...h.timers.values()].some(timer => timer.ms === 15_000), false);
   await h.fire(SIX_HOURS);
   assert.equal(h.requests.length, 1);
-  respond({ response: 1 });
+  respond({ response: 2 });
   await pending;
 });
 
@@ -317,6 +451,33 @@ test('multiple desktop windows and navigations start one checker through the loa
   assert.equal([...h.timers.values()].filter(timer => timer.ms === SIX_HOURS).length, 1);
   await h.fire(10_000);
   assert.equal(h.notices.length, 1);
+});
+
+test('loader honors ANTITOKEN_TEST_CURRENT_VERSION override for live verification', async () => {
+  const h = harness();
+  const app = h.electron.app;
+  app.isReady = () => true;
+  h.electron.ipcMain = { removeHandler() {}, handle() {} };
+  const loader = { exports: {} };
+  const contract = require('../src/injection-contract.cjs');
+  const seenVersions = [];
+  const context = { ...h.context, module: loader, process: { env: { ANTITOKEN_TEST_CURRENT_VERSION: '0.0.1' } }, __dirname: path.join(root, 'hosts/antigravity/scripts'),
+    require: name => {
+      if (name === 'electron') return h.electron;
+      if (name === 'node:path') return path;
+      if (name === 'node:os') return require('node:os');
+      if (name === 'node:fs') return { existsSync: () => false, statSync: () => ({ mtimeMs: 1, size: 100 }), readFileSync: () => ' '.repeat(100) };
+      if (name === './paths.cjs') return { getDevBundlePathFile: () => 'unused.path' };
+      if (name.includes('aggregate-stats.cjs')) return {};
+      if (name.includes('injection-contract.cjs')) return contract;
+      if (name === './contract.json') return { version: '1.9.0' };
+      if (name === './update-checker.cjs') return { startUpdateChecks: (_electron, version) => { seenVersions.push(version); h.start(version); } };
+      throw new Error(`Unexpected require: ${name}`);
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'hosts/antigravity/scripts/loader.cjs'), 'utf8'), context);
+  await loader.exports.injectStatsIntoWindow({ getURL: () => 'http://127.0.0.1:1234/', executeJavaScript: async () => true });
+  assert.deepEqual(seenVersions, ['0.0.1']);
 });
 
 test('release workflow accepts only a tag matching package.json', () => {

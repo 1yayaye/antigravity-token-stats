@@ -105,12 +105,257 @@ let lastScanTime = 0;
 let lastAggregatedStats = null;
 let lastAggregatedDir = null;
 const FAST_SCAN_TTL = 300; // 300ms throttle for back-to-back incremental calls
-const PERSIST_CACHE_VERSION = 13;
+const PERSIST_CACHE_VERSION = 14;
 const CACHE_FLUSH_DELAY_MS = 50;
 const CACHE_LOCK_MAX_AGE_MS = 10000;
 let cacheDirty = false;
 let cacheFlushTimer = null;
 let cacheWarningLogged = false;
+
+// --- Account Attribution Fact Store (independent of rebuildable stats-cache) ---
+const ATTRIBUTION_STORE_VERSION = 1;
+const ATTRIBUTION_FLUSH_DELAY_MS = 150;
+const VALID_TIERS = new Set(['free', 'pro', 'ultra_5x', 'ultra_20x']);
+const attributionStores = new Map(); // filePath -> { data, dirty, flushTimer }
+let activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: 0 };
+
+function getAttributionFilePath(dataDir) {
+  if (process.env.ANTIGRAVITY_ATTRIBUTION_PATH) return process.env.ANTIGRAVITY_ATTRIBUTION_PATH;
+  const stateDir = process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'AntiToken')
+    : path.join(os.homedir(), '.antigravity-token-stats');
+  const normalized = normalizePath(dataDir ?? resolveAntigravityDir());
+  const hash = crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 8);
+  const slug = normalized.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'root';
+  return path.join(stateDir, `account-attribution-${slug}-${hash}.json`);
+}
+
+function createEmptyAttributionData() {
+  return {
+    version: ATTRIBUTION_STORE_VERSION,
+    salt: crypto.randomBytes(16).toString('hex'),
+    accounts: {},
+    generations: {},
+  };
+}
+
+function sanitizeQuotaBucket(bucket) {
+  if (!bucket || typeof bucket !== 'object') return undefined;
+  const remainingFraction = Number(bucket.remainingFraction);
+  const usedFraction = Number(bucket.usedFraction);
+  if (!Number.isFinite(remainingFraction) || !Number.isFinite(usedFraction)) return undefined;
+  return {
+    displayName: typeof bucket.displayName === 'string' ? bucket.displayName.slice(0, 80) : '',
+    bucketId: typeof bucket.bucketId === 'string' ? bucket.bucketId.slice(0, 80) : '',
+    remainingFraction: Math.min(1, Math.max(0, remainingFraction)),
+    usedFraction: Math.min(1, Math.max(0, usedFraction)),
+    resetTime: typeof bucket.resetTime === 'string' ? bucket.resetTime : null,
+  };
+}
+
+function maskEmailAddress(email) {
+  const raw = typeof email === 'string' ? email.trim() : '';
+  const atIdx = raw.indexOf('@');
+  if (atIdx <= 0) return undefined;
+  const local = raw.slice(0, atIdx);
+  const domain = raw.slice(atIdx + 1);
+  if (!domain) return undefined;
+  const prefix = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
+
+function loadAttributionStore(dataDir) {
+  const filePath = getAttributionFilePath(dataDir);
+  const existing = attributionStores.get(filePath);
+  if (existing) return { filePath, entry: existing };
+
+  let data = null;
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (parsed && parsed.version === ATTRIBUTION_STORE_VERSION && typeof parsed.salt === 'string' && parsed.salt.length >= 16) {
+        data = {
+          version: ATTRIBUTION_STORE_VERSION,
+          salt: parsed.salt,
+          accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
+          generations: parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
+        };
+      }
+    }
+  } catch {}
+
+  if (!data) data = createEmptyAttributionData();
+  const entry = { data, dirty: false, flushTimer: null };
+  attributionStores.set(filePath, entry);
+  return { filePath, entry };
+}
+
+function flushAttributionStoreSync(filePath, entry) {
+  if (!entry || !entry.dirty) return;
+  if (entry.flushTimer) {
+    clearTimeout(entry.flushTimer);
+    entry.flushTimer = null;
+  }
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const serialized = JSON.stringify(entry.data);
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.writeFileSync(tmpPath, serialized, 'utf8');
+      fs.renameSync(tmpPath, filePath);
+    } catch {
+      try { fs.rmSync(tmpPath, { force: true }); } catch {}
+      fs.writeFileSync(filePath, serialized, 'utf8');
+    }
+    entry.dirty = false;
+  } catch {}
+}
+
+function scheduleAttributionFlush(filePath, entry) {
+  entry.dirty = true;
+  if (process.env.ANTIGRAVITY_DISABLE_ATTRIBUTION_PERSIST === '1') return;
+  if (entry.flushTimer) return;
+  entry.flushTimer = setTimeout(() => {
+    entry.flushTimer = null;
+    flushAttributionStoreSync(filePath, entry);
+  }, ATTRIBUTION_FLUSH_DELAY_MS);
+  if (typeof entry.flushTimer.unref === 'function') entry.flushTimer.unref();
+}
+
+function hashAccountIdentity(identity, dataDir) {
+  const normalized = typeof identity === 'string' ? identity.trim().toLowerCase() : '';
+  if (!normalized) return null;
+  const { entry } = loadAttributionStore(dataDir);
+  return crypto.createHmac('sha256', entry.data.salt).update(normalized).digest('hex').slice(0, 12);
+}
+
+function getAccountsStateSnapshot(dataDir) {
+  const { entry } = loadAttributionStore(dataDir);
+  const accounts = Object.values(entry.data.accounts)
+    .filter(a => a && typeof a.accountKey === 'string')
+    .sort((a, b) => String(b.lastObservedAt || '').localeCompare(String(a.lastObservedAt || '')));
+  return {
+    activeAccountKey: activeAccountState.accountKey,
+    accounts,
+  };
+}
+
+function recordAccountObservation(obs, dataDir) {
+  const { filePath, entry } = loadAttributionStore(dataDir);
+  const observedAtMs = (obs && typeof obs.observedAtMs === 'number' && Number.isFinite(obs.observedAtMs))
+    ? obs.observedAtMs
+    : Date.now();
+
+  // Reject stale out-of-order observations from older windows.
+  if (activeAccountState.lastObservedAtMs > 0 && observedAtMs + 1000 < activeAccountState.lastObservedAtMs) {
+    return {
+      accountKey: activeAccountState.accountKey,
+      changed: false,
+      ignored: true,
+      state: getAccountsStateSnapshot(dataDir),
+    };
+  }
+
+  if (!obs || obs.loggedOut === true) {
+    const changed = activeAccountState.accountKey !== null;
+    activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: observedAtMs };
+    return { accountKey: null, changed, state: getAccountsStateSnapshot(dataDir) };
+  }
+
+  let accountKey = typeof obs.accountKey === 'string' && obs.accountKey.trim()
+    ? obs.accountKey.trim()
+    : null;
+  if (!accountKey && typeof obs.email === 'string' && obs.email.trim()) {
+    accountKey = hashAccountIdentity(obs.email, dataDir);
+  }
+  if (!accountKey) {
+    return { accountKey: activeAccountState.accountKey, changed: false, state: getAccountsStateSnapshot(dataDir) };
+  }
+
+  const changed = activeAccountState.accountKey !== accountKey;
+  activeAccountState = {
+    accountKey,
+    confirmedAtMs: changed ? observedAtMs : activeAccountState.confirmedAtMs,
+    lastObservedAtMs: observedAtMs,
+  };
+
+  // Whitelist-only persistence: never persist raw email, description, or credentials.
+  const prev = entry.data.accounts[accountKey] || { accountKey };
+  const maskedEmail = (typeof obs.maskedEmail === 'string' && obs.maskedEmail.trim())
+    ? obs.maskedEmail.trim().slice(0, 80)
+    : (typeof obs.email === 'string' ? maskEmailAddress(obs.email) : prev.maskedEmail);
+  const nextRecord = {
+    accountKey,
+    ...(prev.alias ? { alias: prev.alias } : {}),
+    ...(maskedEmail ? { maskedEmail } : {}),
+    ...(obs.tier && VALID_TIERS.has(obs.tier) ? { tier: obs.tier } : (prev.tier ? { tier: prev.tier } : {})),
+    ...(typeof obs.rawTierName === 'string' && obs.rawTierName.trim()
+      ? { rawTierName: obs.rawTierName.trim().slice(0, 64) }
+      : (prev.rawTierName ? { rawTierName: prev.rawTierName } : {})),
+    lastObservedAt: new Date(observedAtMs).toISOString(),
+    ...(obs.weeklyGemini ? { weeklyGemini: sanitizeQuotaBucket(obs.weeklyGemini) } : (prev.weeklyGemini ? { weeklyGemini: prev.weeklyGemini } : {})),
+    ...(obs.weeklyClaude ? { weeklyClaude: sanitizeQuotaBucket(obs.weeklyClaude) } : (prev.weeklyClaude ? { weeklyClaude: prev.weeklyClaude } : {})),
+  };
+  entry.data.accounts[accountKey] = nextRecord;
+  scheduleAttributionFlush(filePath, entry);
+
+  return { accountKey, changed, state: getAccountsStateSnapshot(dataDir) };
+}
+
+function setAccountAlias(accountKey, alias, dataDir) {
+  if (!accountKey || typeof accountKey !== 'string') return null;
+  const { filePath, entry } = loadAttributionStore(dataDir);
+  const record = entry.data.accounts[accountKey];
+  if (!record) return null;
+  const cleaned = typeof alias === 'string' ? alias.trim().slice(0, 32) : '';
+  if (cleaned) {
+    record.alias = cleaned;
+  } else {
+    delete record.alias;
+  }
+  scheduleAttributionFlush(filePath, entry);
+  return getAccountsStateSnapshot(dataDir);
+}
+
+function resolveGenerationAccountKey(sessionId, usage, tsMs, isExactTs, storeCtx) {
+  const idxKey = typeof usage?.idx === 'number' && Number.isFinite(usage.idx) ? String(usage.idx) : null;
+  if (!idxKey) return undefined;
+
+  const { filePath, entry } = storeCtx;
+  const sessionMap = entry.data.generations[sessionId];
+  if (sessionMap && typeof sessionMap[idxKey] === 'string') {
+    return sessionMap[idxKey];
+  }
+
+  // Conservative attribution: freeze only when an active account is confirmed and the
+  // generation has an exact timestamp at or after that account's confirmation time.
+  if (
+    activeAccountState.accountKey &&
+    isExactTs &&
+    typeof tsMs === 'number' &&
+    Number.isFinite(tsMs) &&
+    tsMs >= activeAccountState.confirmedAtMs
+  ) {
+    if (!entry.data.generations[sessionId]) entry.data.generations[sessionId] = {};
+    entry.data.generations[sessionId][idxKey] = activeAccountState.accountKey;
+    scheduleAttributionFlush(filePath, entry);
+    return activeAccountState.accountKey;
+  }
+
+  return undefined;
+}
+
+function resetAttributionRuntimeState() {
+  for (const [fp, entry] of attributionStores.entries()) {
+    if (entry.flushTimer) {
+      clearTimeout(entry.flushTimer);
+      entry.flushTimer = null;
+    }
+    flushAttributionStoreSync(fp, entry);
+  }
+  attributionStores.clear();
+  activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: 0 };
+}
 
 function isPersistentCacheDisabled() {
   return process.env.ANTIGRAVITY_DISABLE_PERSIST_CACHE === '1';
@@ -606,15 +851,24 @@ function pairGenerationDates(generationUsages, generationDates, fallbackDateKey,
   const lastDate = hasDates ? generationDates[generationDates.length - 1] : fallbackDateKey;
   const hasTimestamps = Array.isArray(generationTimestampsMs) && generationTimestampsMs.length > 0;
   const lastTimestamp = hasTimestamps ? generationTimestampsMs[generationTimestampsMs.length - 1] : fallbackTimestampMs;
-  return generationUsages.map((usage, index) => ({
-    usage,
-    date: (hasDates && index < generationDates.length)
-      ? generationDates[index]
-      : (lastDate || fallbackDateKey),
-    tsMs: (hasTimestamps && index < generationTimestampsMs.length)
-      ? generationTimestampsMs[index]
-      : (lastTimestamp || fallbackTimestampMs),
-  }));
+  return generationUsages.map((usage, index) => {
+    const isExactTs = Boolean(
+      hasTimestamps &&
+      index < generationTimestampsMs.length &&
+      typeof generationTimestampsMs[index] === 'number' &&
+      Number.isFinite(generationTimestampsMs[index])
+    );
+    return {
+      usage,
+      date: (hasDates && index < generationDates.length)
+        ? generationDates[index]
+        : (lastDate || fallbackDateKey),
+      tsMs: isExactTs
+        ? generationTimestampsMs[index]
+        : (lastTimestamp || fallbackTimestampMs),
+      isExactTs,
+    };
+  });
 }
 
 function toLocalDateKey(input) {
@@ -701,6 +955,7 @@ function readSessionSnapshot(filePath) {
       const costUsd = computeGenerationCostUsd(usage.modelName, usage.inputTokens, usage.cacheReadTokens, usage.outputTokens);
       sessionCostUsd += costUsd;
       sessionGenerationUsages.push({
+        idx: typeof row.idx === 'number' ? row.idx : undefined,
         modelName: usage.modelName,
         inputTokens: usage.inputTokens,
         cacheReadTokens: usage.cacheReadTokens,
@@ -893,10 +1148,30 @@ function computeStats(force = false, dataDir) {
   const realCostTimelineMap = new Map();
   const realActiveDates = new Set();
   const modelFrequency = new Map();
+  const accountBuckets = new Map(); // accountKey -> { dailyMap, activeDates, inputTokens, cacheReadTokens, outputTokens, thinkingTokens, responseTokens, totalTokens }
+  const attributionCtx = loadAttributionStore(agDir);
   let hasStaleSessions = false;
 
-  function accumulateGenerations(pairs) {
-    for (const { usage, date: dKey, tsMs } of pairs) {
+  function getOrCreateAccountBucket(accountKey) {
+    let bucket = accountBuckets.get(accountKey);
+    if (!bucket) {
+      bucket = {
+        dailyMap: new Map(),
+        activeDates: new Set(),
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        responseTokens: 0,
+        totalTokens: 0,
+      };
+      accountBuckets.set(accountKey, bucket);
+    }
+    return bucket;
+  }
+
+  function accumulateGenerations(sessionId, pairs) {
+    for (const { usage, date: dKey, tsMs, isExactTs } of pairs) {
       if (!realDailyMap.has(dKey)) realDailyMap.set(dKey, { tokens: 0, tasks: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0, responseTokens: 0, costUsd: 0 });
       const e = realDailyMap.get(dKey);
       const genCost = typeof usage.costUsd === 'number'
@@ -909,15 +1184,39 @@ function computeStats(force = false, dataDir) {
       e.thinkingTokens = (e.thinkingTokens || 0) + usage.thinkingTokens;
       e.responseTokens = (e.responseTokens || 0) + usage.responseTokens;
       e.costUsd = (e.costUsd || 0) + genCost;
+
+      const accountKey = resolveGenerationAccountKey(sessionId, usage, tsMs, isExactTs, attributionCtx);
+      if (accountKey) {
+        const ab = getOrCreateAccountBucket(accountKey);
+        ab.activeDates.add(dKey);
+        ab.totalTokens += usage.totalTokens;
+        ab.inputTokens += usage.inputTokens;
+        ab.cacheReadTokens += usage.cacheReadTokens;
+        ab.outputTokens += usage.outputTokens;
+        ab.thinkingTokens += usage.thinkingTokens;
+        ab.responseTokens += usage.responseTokens;
+        if (!ab.dailyMap.has(dKey)) {
+          ab.dailyMap.set(dKey, { tokens: 0, tasks: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, thinkingTokens: 0, responseTokens: 0, costUsd: 0 });
+        }
+        const ae = ab.dailyMap.get(dKey);
+        ae.tokens += usage.totalTokens;
+        ae.inputTokens += usage.inputTokens;
+        ae.cacheReadTokens += usage.cacheReadTokens;
+        ae.outputTokens += usage.outputTokens;
+        ae.thinkingTokens += usage.thinkingTokens;
+        ae.responseTokens += usage.responseTokens;
+        ae.costUsd += genCost;
+      }
+
       if (genCost > 0 && typeof tsMs === 'number' && !isNaN(tsMs)) {
         const bucketTs = Math.floor(tsMs / 60000) * 60000;
         const pool = classifyQuotaPool(usage.modelName);
-        const key = `${bucketTs}:${pool}`;
+        const key = accountKey ? `${bucketTs}:${pool}:${accountKey}` : `${bucketTs}:${pool}`;
         const existing = realCostTimelineMap.get(key);
         if (existing) {
           existing.costUsd += genCost;
         } else {
-          realCostTimelineMap.set(key, { ts: bucketTs, costUsd: genCost, pool });
+          realCostTimelineMap.set(key, { ts: bucketTs, costUsd: genCost, pool, ...(accountKey ? { accountKey } : {}) });
         }
       }
     }
@@ -1026,7 +1325,7 @@ function computeStats(force = false, dataDir) {
             const effectiveTimestamps = dbComplete ? dbTimestamps : generationTimestampsMs.length > 0 ? generationTimestampsMs : dbTimestamps;
             const pairs = pairGenerationDates(sessionData.generationUsages, effectiveDates, fallbackDateKey, effectiveTimestamps, fallbackTs);
             for (const { date } of pairs) realActiveDates.add(date);
-            accumulateGenerations(pairs);
+            accumulateGenerations(sessionId, pairs);
           }
 
           // Merge per-day task counts taking the higher count between SQLite and transcript:
@@ -1068,7 +1367,7 @@ function computeStats(force = false, dataDir) {
       : [fallbackDateKey];
     const finalTimestamps = (sessionData.generationTimestampsMs && sessionData.generationTimestampsMs.length > 0)
       ? sessionData.generationTimestampsMs
-      : [fallbackTs];
+      : [];
 
     if (sessionData.dailyTasks) {
       for (const [dKey, count] of sessionData.dailyTasks) {
@@ -1080,7 +1379,7 @@ function computeStats(force = false, dataDir) {
 
     const pairs = pairGenerationDates(sessionData.generationUsages, finalDates, fallbackDateKey, finalTimestamps, fallbackTs);
     for (const { date } of pairs) realActiveDates.add(date);
-    accumulateGenerations(pairs);
+    accumulateGenerations(sessionId, pairs);
   }
 
   // Phase 3: Aggregate final lifetime metrics from SQLite usage rows.
@@ -1223,6 +1522,7 @@ function computeStats(force = false, dataDir) {
       ts: item.ts,
       costUsd: Math.round((item.costUsd + Number.EPSILON) * 10000) / 10000,
       pool: item.pool,
+      ...(item.accountKey ? { accountKey: item.accountKey } : {}),
     }))
     .sort((a, b) => a.ts - b.ts);
   // shortcut: deleted conversation files are invisible; add per-source coverage markers if that becomes a supported case.
@@ -1230,6 +1530,62 @@ function computeStats(force = false, dataDir) {
   const costTimelineCoverageStartMs = earliestActivityDate
     ? new Date(`${earliestActivityDate}T00:00:00`).getTime() + 86400000
     : null;
+
+  let accountsSlices = undefined;
+  if (accountBuckets.size > 0) {
+    accountsSlices = {};
+    for (const [accKey, ab] of accountBuckets.entries()) {
+      const accDailyStats = {};
+      for (const [dateKey, val] of ab.dailyMap.entries()) {
+        accDailyStats[dateKey] = {
+          tokens: val.tokens,
+          tasks: 0,
+          inputTokens: val.inputTokens || 0,
+          cacheReadTokens: val.cacheReadTokens || 0,
+          outputTokens: val.outputTokens || 0,
+          thinkingTokens: val.thinkingTokens || 0,
+          responseTokens: val.responseTokens || 0,
+          costUsd: Math.round(((val.costUsd || 0) + Number.EPSILON) * 100) / 100,
+        };
+      }
+      const accTotalPrompt = ab.inputTokens + ab.cacheReadTokens;
+      const accCacheHitRate = accTotalPrompt > 0
+        ? `${((ab.cacheReadTokens / accTotalPrompt) * 100).toFixed(1)}%`
+        : '0%';
+      const accReasoningPct = ab.outputTokens > 0
+        ? Math.round((ab.thinkingTokens / ab.outputTokens) * 100)
+        : 0;
+      const accEarliestDate = Array.from(ab.activeDates).sort()[0];
+      const accCoverageStartMs = accEarliestDate
+        ? new Date(`${accEarliestDate}T00:00:00`).getTime() + 86400000
+        : null;
+      accountsSlices[accKey] = {
+        kpis: {
+          lifetimeTokens: formatTokens(ab.totalTokens),
+          lifetimeTokensRaw: ab.totalTokens,
+        },
+        activeDaysCount: ab.activeDates.size,
+        dailyStats: accDailyStats,
+        tokenBreakdown: {
+          inputTokens: ab.inputTokens,
+          inputTokensFormatted: formatTokens(ab.inputTokens),
+          cacheReadTokens: ab.cacheReadTokens,
+          cacheReadTokensFormatted: formatTokens(ab.cacheReadTokens),
+          totalPromptTokens: accTotalPrompt,
+          totalPromptTokensFormatted: formatTokens(accTotalPrompt),
+          cacheHitRate: accCacheHitRate,
+          outputTokens: ab.outputTokens,
+          outputTokensFormatted: formatTokens(ab.outputTokens),
+          thinkingTokens: ab.thinkingTokens,
+          thinkingTokensFormatted: formatTokens(ab.thinkingTokens),
+          responseTokens: ab.responseTokens,
+          responseTokensFormatted: formatTokens(ab.responseTokens),
+          reasoningPct: accReasoningPct,
+        },
+        costTimelineCoverageStartMs: accCoverageStartMs,
+      };
+    }
+  }
 
   const result = {
     kpis: {
@@ -1260,6 +1616,7 @@ function computeStats(force = false, dataDir) {
       responseTokensFormatted: formatTokens(totalResponseTokens),
       reasoningPct,
     },
+    ...(accountsSlices ? { accounts: accountsSlices } : {}),
     sessions: sessionsSummary,
     proxy: (function() {
       try {
@@ -1695,6 +2052,13 @@ module.exports = {
   classifyQuotaPool,
   FAST_SCAN_TTL,
   getCacheFilePath,
+  getAttributionFilePath,
+  hashAccountIdentity,
+  maskEmailAddress,
+  recordAccountObservation,
+  setAccountAlias,
+  getAccountsStateSnapshot,
+  resetAttributionRuntimeState,
 };
 
 if (require.main === module) {

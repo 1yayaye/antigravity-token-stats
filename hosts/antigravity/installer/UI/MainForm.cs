@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -27,22 +28,39 @@ namespace AntiTokenSetup.UI
         private DesktopInstallInfo _currentInstall;
         private List<ProxyCandidate> _proxyCandidates = new List<ProxyCandidate>();
 
+        // Structural panels
+        private Panel _headerPanel;
+        private Panel _headerDivider;
+        private Panel _logoPanel;
+        private BorderedPanel _componentsCard;
+        private Panel _rowZh;
+        private Panel _rowProxy;
+        private Panel _div1;
+        private Panel _proxyDrawer;
+        private Panel _logPanel;
+        private BorderedPanel _logBoxWrap;
+
         // Header controls
         private Label _lblTitle;
         private Label _lblSubtitle;
         private Label _lblStatusBadge;
         private Button _btnLang;
 
-        // Path group
-        private GroupBox _grpPath;
+        // Path section
+        private Label _lblPathHeading;
+        private Label _lblPathMeta;
         private ComboBox _cmbPath;
         private Button _btnBrowse;
         private Button _btnRescan;
         private Label _lblInstallDetails;
 
-        // Proxy group
-        private GroupBox _grpProxy;
+        // Components & Proxy section
+        private Label _lblComponentsHeading;
+        private Label _lblComponentsMeta;
+        private CheckBox _chkZhPack;
+        private Label _lblZhDesc;
         private CheckBox _chkEnableProxy;
+        private Label _lblProxyDesc;
         private Label _lblDetectedProxy;
         private ComboBox _cmbProxies;
         private Label _lblProtocol;
@@ -52,11 +70,6 @@ namespace AntiTokenSetup.UI
         private NumericUpDown _numPort;
         private Button _btnTestProxy;
         private Label _lblProxyTestResult;
-
-        // Optional components group
-        private GroupBox _grpOptional;
-        private CheckBox _chkZhPack;
-        private CheckBox _chkStatusBar;
         private Label _lblOptionalHint;
 
         // Actions & Log
@@ -67,6 +80,46 @@ namespace AntiTokenSetup.UI
         private ProgressBar _progressBar;
         private TextBox _txtLog;
 
+        private static class Palette
+        {
+            public static readonly Color WindowBg = Color.FromArgb(255, 255, 255);
+            public static readonly Color SurfaceBg = Color.FromArgb(246, 248, 251);
+            public static readonly Color ElevatedBg = Color.FromArgb(238, 242, 247);
+            public static readonly Color InputBg = Color.FromArgb(255, 255, 255);
+            public static readonly Color Border = Color.FromArgb(226, 232, 240);
+            public static readonly Color BorderStrong = Color.FromArgb(203, 213, 225);
+            public static readonly Color TextPrimary = Color.FromArgb(17, 24, 39);
+            public static readonly Color TextSecondary = Color.FromArgb(71, 85, 105);
+            public static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+            public static readonly Color Accent = Color.FromArgb(37, 99, 235);
+            public static readonly Color AccentHover = Color.FromArgb(29, 78, 216);
+            public static readonly Color OkText = Color.FromArgb(15, 118, 110);
+            public static readonly Color OkBg = Color.FromArgb(224, 242, 241);
+            public static readonly Color WarnText = Color.FromArgb(180, 83, 9);
+            public static readonly Color WarnBg = Color.FromArgb(254, 243, 199);
+            public static readonly Color DangerText = Color.FromArgb(220, 38, 38);
+            public static readonly Color DangerBg = Color.FromArgb(254, 226, 226);
+        }
+
+        private sealed class BorderedPanel : Panel
+        {
+            public Color BorderColor { get; set; } = Palette.Border;
+
+            public BorderedPanel()
+            {
+                SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                using (var pen = new Pen(BorderColor, 1f))
+                {
+                    e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+                }
+            }
+        }
+
         public MainForm(ContractData contract, string initialDir = null)
         {
             _contract = contract;
@@ -75,6 +128,19 @@ namespace AntiTokenSetup.UI
 
             InitializeComponent();
             ApplyLocalization();
+            ApplyTheme();
+        }
+
+        private const int WS_EX_COMPOSITED = 0x02000000;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_COMPOSITED;
+                return cp;
+            }
         }
 
         private void InitializeComponent()
@@ -83,39 +149,54 @@ namespace AntiTokenSetup.UI
 
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-            ClientSize = new Size(740, 675);
-            MinimumSize = new Size(700, 635);
+            Font = new Font("Microsoft YaHei UI", 9.25f, FontStyle.Regular, GraphicsUnit.Point);
+            ClientSize = new Size(736, 700);
+            MinimumSize = new Size(680, 560);
             StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            BackColor = Color.FromArgb(248, 249, 251);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            DoubleBuffered = true;
 
             var rootLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(16),
                 ColumnCount = 1,
-                RowCount = 6
+                RowCount = 4,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
             rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Header
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Path
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Proxy
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Optional components
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Actions
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // Progress + Log
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 1f)); // Divider
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Main content
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // Bottom log console
 
             // 1. Header
-            var headerPanel = new TableLayoutPanel
+            _headerPanel = new Panel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                ColumnCount = 3,
-                Margin = new Padding(0, 0, 0, 10)
+                Padding = new Padding(22, 16, 22, 14),
+                Margin = new Padding(0)
             };
-            headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var headerTable = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 4,
+                Margin = new Padding(0)
+            };
+            headerTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            headerTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            headerTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            headerTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _logoPanel = new Panel
+            {
+                Size = new Size(38, 38),
+                Margin = new Padding(0, 1, 12, 0)
+            };
+            _logoPanel.Paint += LogoPanel_Paint;
 
             var titleStack = new FlowLayoutPanel
             {
@@ -127,15 +208,13 @@ namespace AntiTokenSetup.UI
             _lblTitle = new Label
             {
                 AutoSize = true,
-                Font = new Font(Font.FontFamily, 13.5f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(24, 24, 27),
+                Font = new Font(Font.FontFamily, 13f, FontStyle.Bold),
                 Margin = new Padding(0, 0, 0, 2)
             };
             _lblSubtitle = new Label
             {
                 AutoSize = true,
-                Font = new Font(Font.FontFamily, 8.75f, FontStyle.Regular),
-                ForeColor = Color.FromArgb(100, 116, 139),
+                Font = new Font(Font.FontFamily, 8.5f, FontStyle.Regular),
                 Margin = new Padding(0)
             };
             titleStack.Controls.Add(_lblTitle);
@@ -146,19 +225,12 @@ namespace AntiTokenSetup.UI
                 AutoSize = true,
                 Padding = new Padding(10, 5, 10, 5),
                 Margin = new Padding(0, 6, 8, 0),
-                Font = new Font(Font.FontFamily, 8.75f, FontStyle.Bold),
-                BackColor = Color.FromArgb(226, 232, 240),
-                ForeColor = Color.FromArgb(51, 65, 85),
+                Font = new Font(Font.FontFamily, 8.5f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter
             };
 
-            _btnLang = new Button
-            {
-                AutoSize = true,
-                MinimumSize = new Size(64, 30),
-                Margin = new Padding(0, 4, 0, 0),
-                FlatStyle = FlatStyle.System
-            };
+            _btnLang = CreateSecondaryButton(54, 29);
+            _btnLang.Margin = new Padding(0, 4, 0, 0);
             _btnLang.Click += (_, __) =>
             {
                 _isChinese = !_isChinese;
@@ -167,237 +239,325 @@ namespace AntiTokenSetup.UI
                 RefreshProxyComboBox(preferCandidateProtocol: false);
             };
 
-            headerPanel.Controls.Add(titleStack, 0, 0);
-            headerPanel.Controls.Add(_lblStatusBadge, 1, 0);
-            headerPanel.Controls.Add(_btnLang, 2, 0);
+            headerTable.Controls.Add(_logoPanel, 0, 0);
+            headerTable.Controls.Add(titleStack, 1, 0);
+            headerTable.Controls.Add(_lblStatusBadge, 2, 0);
+            headerTable.Controls.Add(_btnLang, 3, 0);
+            _headerPanel.Controls.Add(headerTable);
 
-            // 2. Desktop Location Group
-            _grpPath = new GroupBox
+            _headerDivider = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0)
+            };
+
+            // 2. Main Body
+            var bodyPanel = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                Padding = new Padding(12, 8, 12, 10),
-                Margin = new Padding(0, 0, 0, 10)
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(22, 16, 22, 14),
+                Margin = new Padding(0)
             };
+            bodyPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            bodyPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Path section
+            bodyPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Components card
+            bodyPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Actions bar
 
-            var pathTable = new TableLayoutPanel
+            // 2a. Path Section
+            var pathSection = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 3,
-                RowCount = 2
+                RowCount = 3,
+                Margin = new Padding(0, 0, 0, 14)
             };
-            pathTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            pathTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            pathTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pathSection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            pathSection.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pathSection.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var pathHead = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 2,
+                Margin = new Padding(0, 0, 0, 6)
+            };
+            pathHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            pathHead.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _lblPathHeading = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
+                Margin = new Padding(0)
+            };
+            _lblPathMeta = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(0, 2, 0, 0)
+            };
+            pathHead.Controls.Add(_lblPathHeading, 0, 0);
+            pathHead.Controls.Add(_lblPathMeta, 1, 0);
 
             _cmbPath = new ComboBox
             {
                 Dock = DockStyle.Fill,
                 DropDownStyle = ComboBoxStyle.DropDown,
-                Margin = new Padding(0, 3, 8, 6)
+                FlatStyle = FlatStyle.Standard,
+                Font = new Font("Consolas", 9.25f, FontStyle.Regular),
+                Margin = new Padding(0, 2, 8, 6)
             };
             _cmbPath.SelectedIndexChanged += (_, __) => InspectCurrentPathFromUi();
             _cmbPath.Leave += (_, __) => InspectCurrentPathFromUi();
 
-            _btnBrowse = new Button
-            {
-                AutoSize = true,
-                MinimumSize = new Size(82, 29),
-                Margin = new Padding(0, 2, 6, 6),
-                FlatStyle = FlatStyle.System
-            };
+            _btnBrowse = CreateSecondaryButton(80, 29);
+            _btnBrowse.Margin = new Padding(0, 1, 6, 6);
             _btnBrowse.Click += BtnBrowse_Click;
 
-            _btnRescan = new Button
-            {
-                AutoSize = true,
-                MinimumSize = new Size(88, 29),
-                Margin = new Padding(0, 2, 0, 6),
-                FlatStyle = FlatStyle.System
-            };
+            _btnRescan = CreateSecondaryButton(86, 29);
+            _btnRescan.Margin = new Padding(0, 1, 0, 6);
             _btnRescan.Click += async (_, __) => await RunEnvironmentScanAsync();
 
             _lblInstallDetails = new Label
             {
                 AutoSize = false,
                 Dock = DockStyle.Fill,
-                Height = 22,
+                Height = 20,
                 AutoEllipsis = true,
+                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
                 TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(71, 85, 105),
-                Margin = new Padding(0, 2, 0, 0)
+                Margin = new Padding(1, 0, 0, 0)
             };
 
-            pathTable.Controls.Add(_cmbPath, 0, 0);
-            pathTable.Controls.Add(_btnBrowse, 1, 0);
-            pathTable.Controls.Add(_btnRescan, 2, 0);
-            pathTable.Controls.Add(_lblInstallDetails, 0, 1);
-            pathTable.SetColumnSpan(_lblInstallDetails, 3);
-            _grpPath.Controls.Add(pathTable);
+            pathSection.Controls.Add(pathHead, 0, 0);
+            pathSection.SetColumnSpan(pathHead, 3);
+            pathSection.Controls.Add(_cmbPath, 0, 1);
+            pathSection.Controls.Add(_btnBrowse, 1, 1);
+            pathSection.Controls.Add(_btnRescan, 2, 1);
+            pathSection.Controls.Add(_lblInstallDetails, 0, 2);
+            pathSection.SetColumnSpan(_lblInstallDetails, 3);
 
-            // 3. Proxy Group
-            _grpProxy = new GroupBox
+            // 2b. Optional Components + Proxy Card
+            var compSection = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                Padding = new Padding(12, 8, 12, 10),
-                Margin = new Padding(0, 0, 0, 10)
+                ColumnCount = 1,
+                RowCount = 3,
+                Margin = new Padding(0, 0, 0, 14)
+            };
+            compSection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+            var compHead = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 2,
+                Margin = new Padding(0, 0, 0, 6)
+            };
+            compHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            compHead.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _lblComponentsHeading = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
+                Margin = new Padding(0)
+            };
+            _lblComponentsMeta = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(0, 2, 0, 0)
+            };
+            compHead.Controls.Add(_lblComponentsHeading, 0, 0);
+            compHead.Controls.Add(_lblComponentsMeta, 1, 0);
+
+            _componentsCard = new BorderedPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = new Padding(1),
+                Margin = new Padding(0)
+            };
+
+            var cardRows = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 1,
+                RowCount = 4,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            cardRows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+            _chkZhPack = new CheckBox { AutoSize = true, Checked = false, Font = new Font(Font.FontFamily, 9.25f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2), Cursor = Cursors.Hand };
+            _chkEnableProxy = new CheckBox { AutoSize = true, Checked = false, Font = new Font(Font.FontFamily, 9.25f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2), Cursor = Cursors.Hand };
+            (_rowZh, _lblZhDesc) = CreateOptionRow(_chkZhPack);
+            _div1 = new Panel { Dock = DockStyle.Top, Height = 1, Margin = new Padding(0) };
+            (_rowProxy, _lblProxyDesc) = CreateOptionRow(_chkEnableProxy);
+            _chkEnableProxy.CheckedChanged += (_, __) => UpdateProxyInputsEnabled();
+
+            // Proxy collapsible drawer inside the card
+            _proxyDrawer = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = new Padding(28, 8, 14, 8),
+                Margin = new Padding(0),
+                Visible = false
             };
 
             var proxyTable = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 ColumnCount = 2,
-                RowCount = 4
+                RowCount = 3,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
             proxyTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             proxyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-
-            _chkEnableProxy = new CheckBox
-            {
-                AutoSize = true,
-                Checked = false,
-                Margin = new Padding(0, 2, 0, 8)
-            };
-            _chkEnableProxy.CheckedChanged += (_, __) => UpdateProxyInputsEnabled();
-            proxyTable.Controls.Add(_chkEnableProxy, 0, 0);
-            proxyTable.SetColumnSpan(_chkEnableProxy, 2);
+            proxyTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            proxyTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            proxyTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             _lblDetectedProxy = new Label
             {
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 6, 10, 6)
+                Font = new Font(Font.FontFamily, 8.5f, FontStyle.Regular),
+                Margin = new Padding(0, 5, 10, 6)
             };
             _cmbProxies = new ComboBox
             {
                 Dock = DockStyle.Fill,
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Margin = new Padding(0, 3, 0, 6)
+                FlatStyle = FlatStyle.Standard,
+                Font = new Font("Consolas", 9f, FontStyle.Regular),
+                Margin = new Padding(0, 2, 0, 6)
             };
             _cmbProxies.SelectedIndexChanged += CmbProxies_SelectedIndexChanged;
-            proxyTable.Controls.Add(_lblDetectedProxy, 0, 1);
-            proxyTable.Controls.Add(_cmbProxies, 1, 1);
 
             _lblProtocol = new Label
             {
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 6, 10, 4)
+                Font = new Font(Font.FontFamily, 8.5f, FontStyle.Regular),
+                Margin = new Padding(0, 4, 10, 2)
             };
 
-            var protoRow = new FlowLayoutPanel
+            var protoRow = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
                 AutoSize = true,
-                WrapContents = false,
-                Margin = new Padding(0)
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 6,
+                RowCount = 1,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
-            _rbSocks5 = new RadioButton { Text = "SOCKS5", AutoSize = true, Checked = true, Margin = new Padding(0, 5, 14, 0) };
-            _rbHttp = new RadioButton { Text = "HTTP", AutoSize = true, Margin = new Padding(0, 5, 20, 0) };
+            protoRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            protoRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            protoRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            protoRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            protoRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            protoRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            protoRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _rbSocks5 = new RadioButton { Text = "SOCKS5", AutoSize = true, Checked = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 14, 2) };
+            _rbHttp = new RadioButton { Text = "HTTP", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 18, 2) };
             _rbSocks5.CheckedChanged += (_, __) => { if (!_suppressProxySelectionEvent) _lblProxyTestResult.Text = ""; };
             _rbHttp.CheckedChanged += (_, __) => { if (!_suppressProxySelectionEvent) _lblProxyTestResult.Text = ""; };
-            _lblPort = new Label { AutoSize = true, Margin = new Padding(0, 6, 6, 0) };
+
+            _lblPort = new Label
+            {
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Font = new Font(Font.FontFamily, 8.5f, FontStyle.Regular),
+                Margin = new Padding(0, 5, 6, 2)
+            };
             _numPort = new NumericUpDown
             {
                 Minimum = 1,
                 Maximum = 65535,
                 Value = 7890,
                 Width = 82,
-                Margin = new Padding(0, 2, 12, 0)
+                Anchor = AnchorStyles.Left,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9f, FontStyle.Regular),
+                Margin = new Padding(0, 2, 10, 2)
             };
             _numPort.ValueChanged += (_, __) => OnManualPortChanged();
-            _btnTestProxy = new Button
-            {
-                AutoSize = true,
-                MinimumSize = new Size(96, 28),
-                Margin = new Padding(0, 1, 0, 0),
-                FlatStyle = FlatStyle.System
-            };
+
+            _btnTestProxy = CreateSecondaryButton(92, 27);
+            _btnTestProxy.Anchor = AnchorStyles.Right;
+            _btnTestProxy.Margin = new Padding(0, 1, 0, 1);
             _btnTestProxy.Click += BtnTestProxy_Click;
 
-            protoRow.Controls.Add(_rbSocks5);
-            protoRow.Controls.Add(_rbHttp);
-            protoRow.Controls.Add(_lblPort);
-            protoRow.Controls.Add(_numPort);
-            protoRow.Controls.Add(_btnTestProxy);
-
-            proxyTable.Controls.Add(_lblProtocol, 0, 2);
-            proxyTable.Controls.Add(protoRow, 1, 2);
+            protoRow.Controls.Add(_rbSocks5, 0, 0);
+            protoRow.Controls.Add(_rbHttp, 1, 0);
+            protoRow.Controls.Add(_lblPort, 2, 0);
+            protoRow.Controls.Add(_numPort, 3, 0);
+            protoRow.Controls.Add(_btnTestProxy, 5, 0);
 
             _lblProxyTestResult = new Label
             {
                 AutoSize = false,
                 Dock = DockStyle.Fill,
-                Height = 22,
+                Height = 19,
                 AutoEllipsis = true,
+                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
                 TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(100, 116, 139),
                 Margin = new Padding(0, 4, 0, 0)
             };
-            proxyTable.Controls.Add(_lblProxyTestResult, 0, 3);
+
+            proxyTable.Controls.Add(_lblDetectedProxy, 0, 0);
+            proxyTable.Controls.Add(_cmbProxies, 1, 0);
+            proxyTable.Controls.Add(_lblProtocol, 0, 1);
+            proxyTable.Controls.Add(protoRow, 1, 1);
+            proxyTable.Controls.Add(_lblProxyTestResult, 0, 2);
             proxyTable.SetColumnSpan(_lblProxyTestResult, 2);
+            _proxyDrawer.Controls.Add(proxyTable);
 
-            _grpProxy.Controls.Add(proxyTable);
+            cardRows.Controls.Add(_rowZh, 0, 0);
+            cardRows.Controls.Add(_div1, 0, 1);
+            cardRows.Controls.Add(_rowProxy, 0, 2);
+            cardRows.Controls.Add(_proxyDrawer, 0, 3);
+            _componentsCard.Controls.Add(cardRows);
 
-            // 3b. Optional Components Group (both unchecked by default, mirroring the
-            // proxy opt-in pattern; CLI installs stay all-on unless --no-* is passed).
-            // Updates apply strictly according to checked boxes, so show a clear UI note
-            // reminding users to keep components checked when updating them.
-            _grpOptional = new GroupBox
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                Padding = new Padding(12, 8, 12, 10),
-                Margin = new Padding(0, 0, 0, 10)
-            };
-
-            var optionalTable = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                ColumnCount = 1,
-                RowCount = 3
-            };
-            optionalTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-
-            _chkZhPack = new CheckBox
-            {
-                AutoSize = true,
-                Checked = false,
-                Margin = new Padding(0, 2, 0, 4)
-            };
-            _chkStatusBar = new CheckBox
-            {
-                AutoSize = true,
-                Checked = false,
-                Margin = new Padding(0, 2, 0, 4)
-            };
             _lblOptionalHint = new Label
             {
                 AutoSize = true,
                 Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
-                ForeColor = Color.FromArgb(100, 116, 139),
-                Margin = new Padding(2, 4, 0, 0)
+                Margin = new Padding(2, 6, 0, 0)
             };
-            optionalTable.Controls.Add(_chkZhPack, 0, 0);
-            optionalTable.Controls.Add(_chkStatusBar, 0, 1);
-            optionalTable.Controls.Add(_lblOptionalHint, 0, 2);
 
-            _grpOptional.Controls.Add(optionalTable);
+            compSection.Controls.Add(compHead, 0, 0);
+            compSection.Controls.Add(_componentsCard, 0, 1);
+            compSection.Controls.Add(_lblOptionalHint, 0, 2);
 
-            // 4. Actions Bar
+            // 2c. Actions Row
             var actionsTable = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                ColumnCount = 1,
-                RowCount = 2,
-                Margin = new Padding(0, 2, 0, 8)
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0)
             };
             actionsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            actionsTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
             var btnFlow = new FlowLayoutPanel
             {
@@ -405,36 +565,26 @@ namespace AntiTokenSetup.UI
                 WrapContents = false,
                 Margin = new Padding(0)
             };
+
             _btnInstall = new Button
             {
                 AutoSize = true,
-                MinimumSize = new Size(148, 36),
-                BackColor = Color.FromArgb(37, 99, 235),
-                ForeColor = Color.White,
+                MinimumSize = new Size(146, 36),
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
+                Font = new Font(Font.FontFamily, 9.25f, FontStyle.Bold),
                 Margin = new Padding(0, 0, 8, 0),
+                Padding = new Padding(10, 0, 10, 0),
                 Cursor = Cursors.Hand
             };
             _btnInstall.FlatAppearance.BorderSize = 0;
             _btnInstall.Click += async (_, __) => await ExecuteInstallOrUpdateAsync();
 
-            _btnProxyOnly = new Button
-            {
-                AutoSize = true,
-                MinimumSize = new Size(112, 36),
-                FlatStyle = FlatStyle.System,
-                Margin = new Padding(0, 0, 8, 0)
-            };
+            _btnProxyOnly = CreateSecondaryButton(112, 36);
+            _btnProxyOnly.Margin = new Padding(0, 0, 8, 0);
             _btnProxyOnly.Click += async (_, __) => await ExecuteProxyOnlyAsync();
 
-            _btnUninstall = new Button
-            {
-                AutoSize = true,
-                MinimumSize = new Size(130, 36),
-                FlatStyle = FlatStyle.System,
-                Margin = new Padding(0)
-            };
+            _btnUninstall = CreateSecondaryButton(128, 36);
+            _btnUninstall.Margin = new Padding(0);
             _btnUninstall.Click += async (_, __) => await ExecuteUninstallAsync();
 
             btnFlow.Controls.Add(_btnInstall);
@@ -445,14 +595,26 @@ namespace AntiTokenSetup.UI
             {
                 AutoSize = true,
                 Checked = true,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 8, 0, 0)
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(8, 8, 0, 0),
+                Cursor = Cursors.Hand
             };
 
             actionsTable.Controls.Add(btnFlow, 0, 0);
-            actionsTable.Controls.Add(_chkLaunchAfter, 0, 1);
+            actionsTable.Controls.Add(_chkLaunchAfter, 1, 0);
 
-            // 5. Progress + Log Area
+            bodyPanel.Controls.Add(pathSection, 0, 0);
+            bodyPanel.Controls.Add(compSection, 0, 1);
+            bodyPanel.Controls.Add(actionsTable, 0, 2);
+
+            // 3. Bottom Log Console
+            _logPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(22, 12, 22, 16),
+                Margin = new Padding(0)
+            };
+
             var logLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -466,9 +628,16 @@ namespace AntiTokenSetup.UI
             _progressBar = new ProgressBar
             {
                 Dock = DockStyle.Top,
-                Height = 8,
+                Height = 6,
                 Style = ProgressBarStyle.Continuous,
                 Margin = new Padding(0, 0, 0, 8)
+            };
+
+            _logBoxWrap = new BorderedPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(1),
+                Margin = new Padding(0)
             };
 
             _txtLog = new TextBox
@@ -477,70 +646,290 @@ namespace AntiTokenSetup.UI
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                BackColor = Color.White,
-                ForeColor = Color.FromArgb(30, 41, 59),
-                Font = new Font("Consolas", 9f),
-                BorderStyle = BorderStyle.FixedSingle
+                Font = new Font("Consolas", 8.75f),
+                BorderStyle = BorderStyle.None
             };
+            _logBoxWrap.Controls.Add(_txtLog);
 
             logLayout.Controls.Add(_progressBar, 0, 0);
-            logLayout.Controls.Add(_txtLog, 0, 1);
+            logLayout.Controls.Add(_logBoxWrap, 0, 1);
+            _logPanel.Controls.Add(logLayout);
 
-            rootLayout.Controls.Add(headerPanel, 0, 0);
-            rootLayout.Controls.Add(_grpPath, 0, 1);
-            rootLayout.Controls.Add(_grpProxy, 0, 2);
-            rootLayout.Controls.Add(_grpOptional, 0, 3);
-            rootLayout.Controls.Add(actionsTable, 0, 4);
-            rootLayout.Controls.Add(logLayout, 0, 5);
+            rootLayout.Controls.Add(_headerPanel, 0, 0);
+            rootLayout.Controls.Add(_headerDivider, 0, 1);
+            rootLayout.Controls.Add(bodyPanel, 0, 2);
+            rootLayout.Controls.Add(_logPanel, 0, 3);
 
             Controls.Add(rootLayout);
             ResumeLayout(false);
             PerformLayout();
 
-            Shown += async (_, __) => await RunEnvironmentScanAsync();
+            Shown += (_, __) =>
+            {
+                EnsureLogAreaFitsScreen();
+                BeginInvoke(new Action(async () => await RunEnvironmentScanAsync()));
+            };
+        }
+
+        private void EnsureLogAreaFitsScreen()
+        {
+            if (IsDisposed || Disposing || WindowState != FormWindowState.Normal) return;
+            var workArea = Screen.FromControl(this).WorkingArea;
+            int minLogHeight = (int)Math.Round(116 * (DeviceDpi / 96.0));
+            int neededClientHeight = _logPanel.Top + minLogHeight;
+            int maxClientHeight = Math.Max(460, workArea.Height - (Height - ClientSize.Height) - 24);
+            int maxClientWidth = Math.Max(640, workArea.Width - (Width - ClientSize.Width) - 24);
+
+            int targetWidth = Math.Min(ClientSize.Width, maxClientWidth);
+            int targetHeight = Math.Min(Math.Max(ClientSize.Height, neededClientHeight), maxClientHeight);
+
+            if (targetWidth != ClientSize.Width || targetHeight != ClientSize.Height)
+            {
+                ClientSize = new Size(targetWidth, targetHeight);
+                int left = Math.Max(workArea.Left, Math.Min(Left, workArea.Right - Width));
+                int top = Math.Max(workArea.Top, Math.Min(Top, workArea.Bottom - Height));
+                Location = new Point(left, top);
+            }
+        }
+
+        private Button CreateSecondaryButton(int minWidth, int height)
+        {
+            var btn = new Button
+            {
+                AutoSize = true,
+                MinimumSize = new Size(minWidth, height),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font(Font.FontFamily, 8.75f, FontStyle.Regular),
+                Padding = new Padding(8, 0, 8, 0),
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        private (Panel row, Label desc) CreateOptionRow(CheckBox chk)
+        {
+            var row = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = new Padding(14, 9, 14, 9),
+                Margin = new Padding(0)
+            };
+
+            var stack = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0)
+            };
+            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+            var desc = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular),
+                Margin = new Padding(18, 0, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            desc.Click += (_, __) => { if (chk.Enabled) chk.Checked = !chk.Checked; };
+
+            stack.Controls.Add(chk, 0, 0);
+            stack.Controls.Add(desc, 0, 1);
+            row.Controls.Add(stack);
+            return (row, desc);
+        }
+
+        private void LogoPanel_Paint(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, _logoPanel.Width - 1, _logoPanel.Height - 1);
+            using (var path = CreateRoundedRect(rect, 9))
+            using (var bg = new SolidBrush(Palette.Accent))
+            {
+                g.FillPath(bg, path);
+            }
+            // Geometric "A" emblem matching the HTML preview
+            var pts = new[]
+            {
+                new PointF(19f, 8f),
+                new PointF(29f, 29f),
+                new PointF(24.5f, 29f),
+                new PointF(19f, 17.2f),
+                new PointF(13.5f, 29f),
+                new PointF(9f, 29f)
+            };
+            using (var fg = new SolidBrush(Color.White))
+            {
+                g.FillPolygon(fg, pts);
+            }
+        }
+
+        private static GraphicsPath CreateRoundedRect(Rectangle bounds, int radius)
+        {
+            int d = radius * 2;
+            var path = new GraphicsPath();
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private void ApplyTheme()
+        {
+            SuspendLayout();
+            try
+            {
+                BackColor = Palette.WindowBg;
+                ForeColor = Palette.TextPrimary;
+
+                _headerPanel.BackColor = Palette.WindowBg;
+                _headerDivider.BackColor = Palette.Border;
+                _lblTitle.ForeColor = Palette.TextPrimary;
+                _lblSubtitle.ForeColor = Palette.TextMuted;
+                _logoPanel.Invalidate();
+
+                _lblPathHeading.ForeColor = Palette.TextPrimary;
+                _lblPathMeta.ForeColor = Palette.TextMuted;
+                _lblInstallDetails.ForeColor = Palette.TextSecondary;
+
+                _lblComponentsHeading.ForeColor = Palette.TextPrimary;
+                _lblComponentsMeta.ForeColor = Palette.TextMuted;
+                _componentsCard.BackColor = Palette.SurfaceBg;
+                _componentsCard.BorderColor = Palette.Border;
+                _componentsCard.Invalidate();
+
+                _rowZh.BackColor = Palette.SurfaceBg;
+                _rowProxy.BackColor = Palette.SurfaceBg;
+                _div1.BackColor = Palette.Border;
+                _proxyDrawer.BackColor = Palette.WindowBg;
+
+                _chkZhPack.ForeColor = Palette.TextPrimary;
+                _lblZhDesc.ForeColor = Palette.TextSecondary;
+                _chkEnableProxy.ForeColor = Palette.TextPrimary;
+                _lblProxyDesc.ForeColor = Palette.TextSecondary;
+
+                _lblDetectedProxy.ForeColor = Palette.TextSecondary;
+                _lblProtocol.ForeColor = Palette.TextSecondary;
+                _lblPort.ForeColor = Palette.TextSecondary;
+                _rbSocks5.ForeColor = Palette.TextPrimary;
+                _rbHttp.ForeColor = Palette.TextPrimary;
+                _lblOptionalHint.ForeColor = Palette.TextMuted;
+                _chkLaunchAfter.ForeColor = Palette.TextSecondary;
+
+                _cmbPath.BackColor = Palette.InputBg;
+                _cmbPath.ForeColor = Palette.TextPrimary;
+                _cmbProxies.BackColor = Palette.InputBg;
+                _cmbProxies.ForeColor = Palette.TextPrimary;
+                _numPort.BackColor = Palette.InputBg;
+                _numPort.ForeColor = Palette.TextPrimary;
+
+                StyleSecondaryButton(_btnLang);
+                StyleSecondaryButton(_btnBrowse);
+                StyleSecondaryButton(_btnRescan);
+                StyleSecondaryButton(_btnTestProxy);
+                StyleSecondaryButton(_btnProxyOnly);
+
+                _btnInstall.BackColor = Palette.Accent;
+                _btnInstall.ForeColor = Color.White;
+                _btnInstall.FlatAppearance.MouseOverBackColor = Palette.AccentHover;
+                _btnInstall.FlatAppearance.MouseDownBackColor = Palette.Accent;
+
+                _btnUninstall.BackColor = Palette.WindowBg;
+                _btnUninstall.ForeColor = Palette.DangerText;
+                _btnUninstall.FlatAppearance.BorderColor = Palette.Border;
+                _btnUninstall.FlatAppearance.MouseOverBackColor = Palette.DangerBg;
+
+                _logPanel.BackColor = Palette.SurfaceBg;
+                _logBoxWrap.BackColor = Palette.WindowBg;
+                _logBoxWrap.BorderColor = Palette.Border;
+                _logBoxWrap.Invalidate();
+                _txtLog.BackColor = Palette.WindowBg;
+                _txtLog.ForeColor = Palette.TextSecondary;
+
+                if (_currentInstall == null)
+                {
+                    _lblStatusBadge.BackColor = Palette.ElevatedBg;
+                    _lblStatusBadge.ForeColor = Palette.TextSecondary;
+                }
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
+        }
+
+        private static void StyleSecondaryButton(Button btn)
+        {
+            btn.BackColor = Palette.SurfaceBg;
+            btn.ForeColor = Palette.TextPrimary;
+            btn.FlatAppearance.BorderColor = Palette.BorderStrong;
+            btn.FlatAppearance.MouseOverBackColor = Palette.ElevatedBg;
         }
 
         private string T(string zh, string en) => _isChinese ? zh : en;
 
         private void ApplyLocalization()
         {
+            SuspendLayout();
+            try
+            {
             Text = T(
                 $"Antigravity Token Stats 安装向导 v{_contract.Version}",
                 $"Antigravity Token Stats Setup v{_contract.Version}");
             _lblTitle.Text = "Antigravity Token Stats";
             _lblSubtitle.Text = T(
-                $"桌面端零依赖安装器 · v{_contract.Version}",
-                $"Desktop Standalone Installer · v{_contract.Version}");
+                $"桌面端零依赖安装向导 · v{_contract.Version}",
+                $"Standalone Desktop Installer · v{_contract.Version}");
             _btnLang.Text = _isChinese ? "EN" : "中文";
 
-            _grpPath.Text = T("Antigravity 桌面端安装位置", "Antigravity Desktop Location");
+            _lblPathHeading.Text = T("Antigravity 桌面端位置", "Antigravity Desktop Location");
+            _lblPathMeta.Text = T("自动识别本机安装目录", "Auto-detected installation folder");
             _btnBrowse.Text = T("浏览...", "Browse...");
             _btnRescan.Text = T("重新扫描", "Rescan");
 
-            _grpProxy.Text = T("本地进程代理配置（可选）", "Local Process Proxy Configuration (Optional)");
-            _chkEnableProxy.Text = T(
-                "启用本地进程代理（可选，解决地区限制与接口直连）",
-                "Enable local process proxy (optional, for region/API connectivity)");
+            _lblComponentsHeading.Text = T("可选组件与代理配置", "Optional Components & Proxy");
+            _lblComponentsMeta.Text = T("按勾选状态安装或更新", "Applied strictly by checked items");
+
+            _chkZhPack.Text = T("中文翻译包", "Chinese Translation Pack");
+            _lblZhDesc.Text = T(
+                "汉化桌面端宿主界面与 Token 统计面板文案；不勾选则保持英文。",
+                "Localizes the Antigravity UI and stats dashboard; stays English when unchecked.");
+
+            _chkEnableProxy.Text = T("本地进程代理", "Local Process Proxy");
+            _lblProxyDesc.Text = T(
+                "注入本机 SOCKS5 / HTTP 代理支持，解决地区限制与接口直连问题。",
+                "Injects local SOCKS5 / HTTP proxy routing for API connectivity.");
+
             _lblDetectedProxy.Text = T("本机代理:", "Local Proxy:");
             _lblProtocol.Text = T("协议与端口:", "Protocol / Port:");
             _lblPort.Text = T("端口:", "Port:");
             _btnTestProxy.Text = T("测试连通性", "Test Proxy");
 
-            _grpOptional.Text = T("可选组件（Optional）", "Optional Components");
-            _chkZhPack.Text = T(
-                "中文翻译包（界面汉化，含统计面板中文文案；不装则保持英文）",
-                "Chinese translation pack (localizes the host UI and stats panel; English without it)");
-            _chkStatusBar.Text = T(
-                "状态栏小部件（对话输入框旁的实时用量指示）",
-                "Status bar widget (live usage pill next to the chat input)");
             _lblOptionalHint.Text = T(
-                "注：更新相关内容（本地代理、中文翻译包、状态栏小部件）需要勾选对应项才会一并安装/更新。",
-                "Note: To install or update optional components (proxy, Chinese pack, status bar widget), keep them checked.");
+                "提示：更新已有组件时请保持对应选项勾选；取消勾选将不会安装或会移除该可选模块。",
+                "Note: Keep optional components checked when updating so they stay installed and up to date.");
+
+            if (_currentInstall == null)
+            {
+                _lblStatusBadge.Text = "● " + T("扫描中...", "Scanning...");
+                _lblInstallDetails.Text = T("正在检测本机 Antigravity 安装目录与代理端口...", "Detecting Antigravity Desktop and local proxy ports...");
+            }
 
             UpdateInstallButtonText();
             _btnProxyOnly.Text = T("仅更新代理", "Update Proxy Only");
             _btnUninstall.Text = T("卸载 / 还原出厂", "Uninstall / Restore Factory");
             _chkLaunchAfter.Text = T("完成后启动 Antigravity", "Launch when done");
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
         }
 
         private void UpdateInstallButtonText()
@@ -572,28 +961,41 @@ namespace AntiTokenSetup.UI
             _txtLog.AppendText($"[{ts}] {message}{Environment.NewLine}");
         }
 
-        private void SetBusy(bool busy)
+        private void SetBusy(bool busy, bool lockControls = true)
         {
             if (IsDisposed || Disposing) return;
             _isBusy = busy;
             _progressBar.Style = busy ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
             _progressBar.Value = 0;
 
-            _cmbPath.Enabled = !busy;
-            _btnBrowse.Enabled = !busy;
-            _btnRescan.Enabled = !busy;
-            _chkEnableProxy.Enabled = !busy;
-            _chkZhPack.Enabled = !busy;
-            _chkStatusBar.Enabled = !busy;
-            _btnInstall.Enabled = !busy;
-            _btnProxyOnly.Enabled = !busy;
-            _btnUninstall.Enabled = !busy;
+            if (!lockControls && busy)
+            {
+                return;
+            }
+
+            bool enabled = !busy;
+            _cmbPath.Enabled = enabled;
+            _btnBrowse.Enabled = enabled;
+            _btnRescan.Enabled = enabled;
+            _chkEnableProxy.Enabled = enabled;
+            _chkZhPack.Enabled = enabled;
+            _btnInstall.Enabled = enabled;
+            _btnProxyOnly.Enabled = enabled;
+            _btnUninstall.Enabled = enabled;
             UpdateProxyInputsEnabled();
         }
 
         private void UpdateProxyInputsEnabled()
         {
-            bool enabled = !_isBusy && _chkEnableProxy.Checked;
+            bool checkedProxy = _chkEnableProxy.Checked;
+            if (_proxyDrawer.Visible != checkedProxy)
+            {
+                SuspendLayout();
+                _proxyDrawer.Visible = checkedProxy;
+                ResumeLayout(true);
+                EnsureLogAreaFitsScreen();
+            }
+            bool enabled = !_isBusy && checkedProxy;
             _cmbProxies.Enabled = enabled;
             _rbSocks5.Enabled = enabled;
             _rbHttp.Enabled = enabled;
@@ -604,22 +1006,40 @@ namespace AntiTokenSetup.UI
         private async Task RunEnvironmentScanAsync()
         {
             if (_isBusy) return;
-            SetBusy(true);
+            SetBusy(true, lockControls: false);
+            _lblStatusBadge.Text = "● " + T("扫描中...", "Scanning...");
+            _lblStatusBadge.BackColor = Palette.ElevatedBg;
+            _lblStatusBadge.ForeColor = Palette.TextSecondary;
             try
             {
                 AppendLog(T("正在扫描 Antigravity 桌面端与本机代理端口...", "Scanning Antigravity Desktop and local proxy ports..."));
-                var savedPrefs = PreferencesStore.LoadInstallerPreferences();
-                string preferred = !string.IsNullOrWhiteSpace(_cmbPath.Text)
-                    ? _cmbPath.Text
-                    : (!string.IsNullOrWhiteSpace(_initialDir) ? _initialDir : savedPrefs?.LastInstallDir);
-
-                var installs = await Task.Run(() => EnvironmentDetector.DetectDesktopInstallations(_contract, preferred));
+                string currentPathText = _cmbPath.Text;
+                var scanResult = await Task.Run(() =>
+                {
+                    var savedPrefs = PreferencesStore.LoadInstallerPreferences();
+                    string preferred = !string.IsNullOrWhiteSpace(currentPathText)
+                        ? currentPathText
+                        : (!string.IsNullOrWhiteSpace(_initialDir) ? _initialDir : savedPrefs?.LastInstallDir);
+                    var detected = EnvironmentDetector.DetectDesktopInstallations(_contract, preferred);
+                    return (savedPrefs, preferred, detected);
+                });
                 if (IsDisposed || Disposing) return;
 
-                _cmbPath.Items.Clear();
-                foreach (var item in installs)
+                string preferredDir = scanResult.preferred;
+                var installs = scanResult.detected;
+
+                _cmbPath.BeginUpdate();
+                try
                 {
-                    _cmbPath.Items.Add(item.RootDir);
+                    _cmbPath.Items.Clear();
+                    foreach (var item in installs)
+                    {
+                        _cmbPath.Items.Add(item.RootDir);
+                    }
+                }
+                finally
+                {
+                    _cmbPath.EndUpdate();
                 }
 
                 if (installs.Count > 0)
@@ -633,9 +1053,9 @@ namespace AntiTokenSetup.UI
                 else
                 {
                     _currentInstall = null;
-                    if (!string.IsNullOrWhiteSpace(preferred))
+                    if (!string.IsNullOrWhiteSpace(preferredDir))
                     {
-                        _cmbPath.Text = preferred;
+                        _cmbPath.Text = preferredDir;
                     }
                     AppendLog(T(
                         "未自动检测到 Antigravity 桌面端，请点击「浏览...」手动选择安装目录。",
@@ -643,7 +1063,7 @@ namespace AntiTokenSetup.UI
                 }
 
                 RefreshInstallStatusLabels();
-                SyncOptionalCheckboxesFromInstall();
+                SyncOptionalCheckboxesFromInstall(scanResult.savedPrefs);
 
                 int existingPort = _lastResolvedDefaults != null && _lastResolvedDefaults.ProxyPort > 0
                     ? _lastResolvedDefaults.ProxyPort
@@ -703,24 +1123,30 @@ namespace AntiTokenSetup.UI
             }
         }
 
-        private void SyncOptionalCheckboxesFromInstall()
+        private void SyncOptionalCheckboxesFromInstall(InstallerPreferences preloadedPrefs = null)
         {
-            var saved = PreferencesStore.LoadInstallerPreferences();
+            var saved = preloadedPrefs ?? PreferencesStore.LoadInstallerPreferences();
             var resolved = PreferencesStore.ResolveCheckboxDefaults(_currentInstall, saved);
             _lastResolvedDefaults = resolved;
 
-            _chkZhPack.Checked = resolved.ZhPack;
-            _chkStatusBar.Checked = resolved.StatusBar;
-            _chkEnableProxy.Checked = resolved.EnableProxy;
-            _chkLaunchAfter.Checked = resolved.LaunchAfter;
-            _syncedInstallPath = _currentInstall?.RootDir ?? "";
+            SuspendLayout();
+            try
+            {
+                _chkZhPack.Checked = resolved.ZhPack;
+                _chkEnableProxy.Checked = resolved.EnableProxy;
+                _chkLaunchAfter.Checked = resolved.LaunchAfter;
+                _syncedInstallPath = _currentInstall?.RootDir ?? "";
 
-            UpdateProxyInputsEnabled();
-            UpdateInstallButtonText();
+                UpdateProxyInputsEnabled();
+                UpdateInstallButtonText();
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
 
             var enabledNames = new List<string>();
             if (resolved.ZhPack) enabledNames.Add(T("中文翻译包", "Zh-pack"));
-            if (resolved.StatusBar) enabledNames.Add(T("状态栏小部件", "Status bar"));
             if (resolved.EnableProxy) enabledNames.Add(T("本地代理", "Proxy"));
 
             if (resolved.RestoredFromSaved && enabledNames.Count > 0)
@@ -757,8 +1183,6 @@ namespace AntiTokenSetup.UI
             }
             RefreshInstallStatusLabels();
 
-            // Sync optional checkboxes when switching target directories or after an install/uninstall,
-            // without overwriting user edits during pre-flight checks on the same directory.
             string currentRoot = _currentInstall?.RootDir ?? "";
             if (forceSyncCheckboxes || !string.Equals(currentRoot, _syncedInstallPath, StringComparison.OrdinalIgnoreCase))
             {
@@ -771,8 +1195,8 @@ namespace AntiTokenSetup.UI
             if (_currentInstall == null || !_currentInstall.HasAsar)
             {
                 _lblStatusBadge.Text = T("未检测到客户端", "Not Found");
-                _lblStatusBadge.BackColor = Color.FromArgb(254, 226, 226);
-                _lblStatusBadge.ForeColor = Color.FromArgb(153, 27, 27);
+                _lblStatusBadge.BackColor = Palette.DangerBg;
+                _lblStatusBadge.ForeColor = Palette.DangerText;
                 _lblInstallDetails.Text = T(
                     "请选择包含 Antigravity.exe 与 resources\\app.asar 的安装目录。",
                     "Select the Antigravity folder containing Antigravity.exe and resources\\app.asar.");
@@ -786,16 +1210,16 @@ namespace AntiTokenSetup.UI
                 ? T(" · 运行中", " · Running")
                 : "";
 
-            _lblStatusBadge.Text = patchState + runState;
+            _lblStatusBadge.Text = "● " + patchState + runState;
             if (_currentInstall.IsPatched)
             {
-                _lblStatusBadge.BackColor = Color.FromArgb(220, 252, 231);
-                _lblStatusBadge.ForeColor = Color.FromArgb(22, 101, 52);
+                _lblStatusBadge.BackColor = Palette.OkBg;
+                _lblStatusBadge.ForeColor = Palette.OkText;
             }
             else
             {
-                _lblStatusBadge.BackColor = Color.FromArgb(254, 243, 199);
-                _lblStatusBadge.ForeColor = Color.FromArgb(146, 64, 14);
+                _lblStatusBadge.BackColor = Palette.WarnBg;
+                _lblStatusBadge.ForeColor = Palette.WarnText;
             }
 
             string backupText = _currentInstall.HasBackup ? T("有原厂备份", "Backup OK") : T("无备份", "No Backup");
@@ -805,17 +1229,12 @@ namespace AntiTokenSetup.UI
                     $"已配置 ({_currentInstall.ExistingProxyType}://{existingHost}:{_currentInstall.ExistingProxyPort})",
                     $"Configured ({_currentInstall.ExistingProxyType}://{existingHost}:{_currentInstall.ExistingProxyPort})")
                 : T("未配置", "Not Configured");
-            string zhPackText = _currentInstall.ZhPackInstalled
-                ? T("已安装", "Installed")
-                : T("未安装", "Not Installed");
-            string statusBarText = _currentInstall.StatusBarInstalled
-                ? T("已启用", "On")
-                : T("未启用", "Off");
+            string zhPackText = _currentInstall.ZhPackInstalled ? T("已安装", "Installed") : T("未安装", "Not Installed");
             string permText = _currentInstall.NeedsElevation ? T(" · 需要管理员权限", " · Needs Admin") : "";
 
             _lblInstallDetails.Text = T(
-                $"app.asar: 正常 | 补丁状态: {patchState} ({backupText}) | 本地代理: {proxyText} | 翻译包: {zhPackText} | 小部件: {statusBarText}{permText}",
-                $"app.asar: Found | Patch: {patchState} ({backupText}) | Proxy: {proxyText} | Zh-pack: {zhPackText} | Widget: {statusBarText}{permText}");
+                $"app.asar 正常 · {backupText} · 代理: {proxyText} · 翻译包: {zhPackText}{permText}",
+                $"app.asar Found · {backupText} · Proxy: {proxyText} · Zh-pack: {zhPackText}{permText}");
         }
 
         private void RefreshProxyComboBox(bool preferCandidateProtocol = true)
@@ -955,7 +1374,7 @@ namespace AntiTokenSetup.UI
             int port = (int)_numPort.Value;
             string type = _rbHttp.Checked ? "http" : "socks5";
             _btnTestProxy.Enabled = false;
-            _lblProxyTestResult.ForeColor = Color.FromArgb(100, 116, 139);
+            _lblProxyTestResult.ForeColor = Palette.TextMuted;
             _lblProxyTestResult.Text = T($"正在测试 {type.ToUpperInvariant()}://{host}:{port} -> Google API...", $"Testing {type.ToUpperInvariant()}://{host}:{port} -> Google API...");
 
             try
@@ -965,15 +1384,15 @@ namespace AntiTokenSetup.UI
 
                 if (result.Ok)
                 {
-                    _lblProxyTestResult.ForeColor = Color.FromArgb(22, 163, 74);
+                    _lblProxyTestResult.ForeColor = Palette.OkText;
                     _lblProxyTestResult.Text = T(
-                        $"✓ 连通正常（握手+隧道 {result.TotalLatencyMs} ms）",
-                        $"✓ Connected ({result.TotalLatencyMs} ms)");
+                        $"● 连通正常（握手+隧道 {result.TotalLatencyMs} ms）",
+                        $"● Connected ({result.TotalLatencyMs} ms)");
                     AppendLog($"[Proxy Test] {result.Message}");
                 }
                 else
                 {
-                    _lblProxyTestResult.ForeColor = Color.FromArgb(220, 38, 38);
+                    _lblProxyTestResult.ForeColor = Palette.DangerText;
                     _lblProxyTestResult.Text = T($"✕ 测试失败: {result.Message}", $"✕ Failed: {result.Message}");
                     AppendLog($"[Proxy Test] FAILED: {result.Message}");
                 }
@@ -982,7 +1401,7 @@ namespace AntiTokenSetup.UI
             {
                 if (!IsDisposed && !Disposing)
                 {
-                    _lblProxyTestResult.ForeColor = Color.FromArgb(220, 38, 38);
+                    _lblProxyTestResult.ForeColor = Palette.DangerText;
                     _lblProxyTestResult.Text = T($"✕ 测试失败: {ex.Message}", $"✕ Failed: {ex.Message}");
                     AppendLog($"[Proxy Test] ERROR: {ex.Message}");
                 }
@@ -1080,7 +1499,6 @@ namespace AntiTokenSetup.UI
             string resourcesDir = _currentInstall.ResourcesDir;
             bool enableProxy = _chkEnableProxy.Checked;
             bool includeZhPack = _chkZhPack.Checked;
-            bool statusBarEnabled = _chkStatusBar.Checked;
             string proxyHost = string.IsNullOrWhiteSpace(_selectedProxyHost) ? "127.0.0.1" : _selectedProxyHost;
             int proxyPort = (int)_numPort.Value;
             string proxyType = _rbHttp.Checked ? "http" : "socks5";
@@ -1095,7 +1513,6 @@ namespace AntiTokenSetup.UI
                         resourcesDir,
                         _contract,
                         includeZhPack: includeZhPack,
-                        statusBarEnabled: statusBarEnabled,
                         log: AppendLog);
                     if (enableProxy)
                     {
@@ -1108,7 +1525,6 @@ namespace AntiTokenSetup.UI
                 PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
                 {
                     ZhPack = includeZhPack,
-                    StatusBar = statusBarEnabled,
                     EnableProxy = enableProxy,
                     ProxyHost = proxyHost,
                     ProxyPort = proxyPort,
@@ -1158,7 +1574,6 @@ namespace AntiTokenSetup.UI
             int proxyPort = (int)_numPort.Value;
             string proxyType = _rbHttp.Checked ? "http" : "socks5";
 
-            // Only require closing Antigravity if version.dll needs writing/updating while running
             string targetDll = Path.Combine(rootDir, "version.dll");
             bool dllMatches = false;
             if (File.Exists(targetDll))
@@ -1187,13 +1602,9 @@ namespace AntiTokenSetup.UI
                 bool zhPackVal = _currentInstall != null && _currentInstall.IsPatched
                     ? _currentInstall.ZhPackInstalled
                     : (existingSaved?.ZhPack ?? _chkZhPack.Checked);
-                bool statusBarVal = _currentInstall != null && _currentInstall.IsPatched
-                    ? _currentInstall.StatusBarInstalled
-                    : (existingSaved?.StatusBar ?? _chkStatusBar.Checked);
                 PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
                 {
                     ZhPack = zhPackVal,
-                    StatusBar = statusBarVal,
                     EnableProxy = true,
                     ProxyHost = proxyHost,
                     ProxyPort = proxyPort,

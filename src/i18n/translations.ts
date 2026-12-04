@@ -66,10 +66,20 @@ const en = {
 
   // Theme & Window
   switchLanguage: 'Switch language',
-  statusBarModeDetailed: 'Status Bar: Detailed',
-  statusBarModeStandard: 'Status Bar: Standard',
-  statusBarModeCompact: 'Status Bar: Compact',
-  statusBarModeToggleTitle: 'Switch status bar display mode (Detailed / Standard / Compact)',
+
+  // Session Stats Card
+  sessionStatsTitle: 'Session Stats',
+  sessionRunningTag: 'Running',
+  sessionCurrentTag: 'Current',
+  sessionSelectLabel: 'Select session',
+  sessionRoundsSteps: 'Rounds & Steps',
+  sessionModelTime: 'Model Time',
+  sessionToolTime: 'Tool Call Time',
+  sessionAvgTtft: 'Avg TTFT',
+  sessionOutputSpeed: 'Output Speed (TPS)',
+  sessionTotalTokens: 'Session Total',
+  sessionCacheHitRate: 'Cache Hit',
+  sessionEstCost: 'Est. Cost',
 
   // Subscription & Quota
   subscriptionQuotaTitle: 'Subscription Quota & API Value',
@@ -120,6 +130,19 @@ const en = {
   proxyCopyLogPath: 'Copy',
   proxyCopied: 'Copied',
   proxyOpenLogDir: 'Open',
+
+  // Account Attribution & Multi-Account View
+  accountScopeLabel: 'Account scope',
+  accountScopeAll: 'All accounts (Device)',
+  accountScopeCurrent: 'Current account',
+  accountSnapshotsTitle: 'Recognized Accounts',
+  accountActiveTag: 'Active',
+  accountLastObserved: 'Last seen',
+  accountAliasPlaceholder: 'Add alias (e.g. Pro-A)',
+  accountAliasSave: 'Save',
+  accountUnattributedHint: 'Excludes unattributed legacy usage in this cycle; fully accurate after next reset',
+  accountSnapshotsEmpty: 'No accounts recorded yet',
+  accountSnapshotsNote: 'Read-only local snapshots (no background polling)',
 };
 
 export const translations = {

@@ -92,6 +92,62 @@ export function toLocalDateKey(d: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Projects device-wide AggregatedStats onto a single attributed account slice.
+ * Returns the original device-wide stats untouched when accountKey is null/'all'.
+ * Tasks are intentionally zeroed in single-account slices because user-input task
+ * steps do not carry per-generation account attribution.
+ */
+export function selectAccountStats(stats: AggregatedStats, accountKey: string | null | undefined): AggregatedStats {
+  if (!accountKey || accountKey === 'all') return stats;
+  const slice = stats.accounts?.[accountKey];
+  const dailyStats = slice?.dailyStats || {};
+  const nonZeroTokens = Object.values(dailyStats)
+    .map(d => d.tokens)
+    .filter(v => v > 0)
+    .sort((a, b) => a - b);
+
+  const q = (p: number) => nonZeroTokens.length > 0
+    ? nonZeroTokens[Math.min(nonZeroTokens.length - 1, Math.floor(nonZeroTokens.length * p))]
+    : 0;
+  const t1 = q(0.25);
+  const t2 = q(0.5);
+  const t3 = q(0.75);
+
+  const heatmap = stats.activity.heatmap.map(cell => {
+    const entry = dailyStats[cell.date];
+    const tokens = entry?.tokens || 0;
+    let level: 0 | 1 | 2 | 3 | 4 = 0;
+    if (tokens > 0) {
+      if (tokens <= t1) level = 1;
+      else if (tokens <= t2) level = 2;
+      else if (tokens <= t3) level = 3;
+      else level = 4;
+    }
+    return {
+      ...cell,
+      tokens,
+      tasks: 0,
+      level,
+      detail: entry,
+    };
+  });
+
+  return {
+    ...stats,
+    kpis: slice?.kpis || { lifetimeTokens: '0', lifetimeTokensRaw: 0 },
+    activity: {
+      ...stats.activity,
+      heatmap,
+      activeDaysCount: slice?.activeDaysCount || 0,
+      totalTasks: 0,
+      dailyStats,
+      costTimelineCoverageStartMs: slice?.costTimelineCoverageStartMs ?? null,
+    },
+    tokenBreakdown: slice?.tokenBreakdown || EMPTY_BREAKDOWN,
+  };
+}
+
 export function filterStatsByRange(stats: AggregatedStats, timeRange: TimeRange): AggregatedStats {
   if (timeRange === 'all') {
     const raw = stats.tokenBreakdown;

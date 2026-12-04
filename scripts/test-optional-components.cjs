@@ -19,7 +19,7 @@ console.log('--- Testing Optional Installer Components (zh-pack / status-bar swi
 assert.strictEqual(contract.WINDOW_ZH_PACK, '__ANTIGRAVITY_ZH_PACK__', 'WINDOW_ZH_PACK must be the zh-pack window global');
 assert.strictEqual(contract.ZH_PACK_FILE, 'antigravity-stats-zh-pack.js', 'ZH_PACK_FILE must be the zh-pack file name');
 assert.strictEqual(contract.WINDOW_STATS_FEATURES, '__ANTIGRAVITY_STATS_FEATURES__', 'WINDOW_STATS_FEATURES must be the features window global');
-assert.deepStrictEqual(contract.FEATURES, { statusBar: true }, 'FEATURES must be the contract.json features baseline');
+assert.deepStrictEqual(contract.FEATURES, {}, 'FEATURES must be the contract.json features baseline');
 
 const contractDecl = fs.readFileSync(path.join(repoRoot, 'src', 'injection-contract.d.cts'), 'utf8');
 for (const name of ['WINDOW_ZH_PACK', 'ZH_PACK_FILE', 'WINDOW_STATS_FEATURES', 'FEATURES']) {
@@ -49,7 +49,6 @@ assert(fs.existsSync(zhPackPath), 'dist-bundle must contain the zh-pack build ou
 const bundleContent = fs.readFileSync(bundlePath, 'utf8');
 const zhPackContent = fs.readFileSync(zhPackPath, 'utf8');
 assert(bundleContent.includes(contract.WINDOW_ZH_PACK), 'main bundle must reference the zh-pack global');
-assert(bundleContent.includes(contract.WINDOW_STATS_FEATURES), 'main bundle must reference the features global');
 assert(!bundleContent.includes('新建对话') && !bundleContent.includes('切换语言'), 'main bundle must stay English-only');
 assert(zhPackContent.includes('新建对话') && zhPackContent.includes('切换语言'), 'zh-pack must carry both dictionaries');
 console.log('PASS: Bundle/zh-pack split keeps Chinese out of the main bundle');
@@ -57,11 +56,9 @@ console.log('PASS: Bundle/zh-pack split keeps Chinese out of the main bundle');
 // 4. JS patcher maps CLI options onto contract.json features and the conditional manifest
 const patchScript = fs.readFileSync(path.join(repoRoot, 'hosts', 'antigravity', 'scripts', 'patch-antigravity.cjs'), 'utf8');
 assert(patchScript.includes('--no-zh-pack'), 'JS patcher must accept --no-zh-pack');
-assert(patchScript.includes('--no-status-bar'), 'JS patcher must accept --no-status-bar');
 assert(patchScript.includes('contract.ZH_PACK_FILE'), 'JS patcher must copy the zh-pack via the contract file name');
-assert(patchScript.includes('{ ...contract.FEATURES, statusBar: includeStatusBar }'), 'contract.json features must derive from contract.FEATURES');
+assert(patchScript.includes('{ ...contract.FEATURES }'), 'contract.json features must derive from contract.FEATURES');
 assert(patchScript.includes('withZhPack !== false'), 'patch(options) must keep zh-pack on unless opted out');
-assert(patchScript.includes('withStatusBar !== false'), 'patch(options) must keep the status bar on unless opted out');
 
 // 5. Loader: zh-pack executes before the main bundle; features global comes from contract.json
 const loaderScript = fs.readFileSync(path.join(repoRoot, 'hosts', 'antigravity', 'scripts', 'loader.cjs'), 'utf8');
@@ -107,17 +104,11 @@ console.log('PASS: Loader zh-pack fallback and feature-flag wiring verified');
 // 6. C# installer exposes the same option surface
 const patcherCs = fs.readFileSync(path.join(repoRoot, 'hosts', 'antigravity', 'installer', 'Services', 'AsarPatcher.cs'), 'utf8');
 assert(patcherCs.includes('bool includeZhPack = true'), 'C# Patch must take includeZhPack');
-assert(patcherCs.includes('bool statusBarEnabled = true'), 'C# Patch must take statusBarEnabled');
-assert(patcherCs.includes('SerializeContractWithFeatures'), 'C# Patch must rewrite contract.json features');
-assert(patcherCs.includes('ReadStatusBarEnabled'), 'C# AsarPatcher must expose ReadStatusBarEnabled for upgrade state detection');
-const envDetectorCs = fs.readFileSync(path.join(repoRoot, 'hosts', 'antigravity', 'installer', 'Services', 'EnvironmentDetector.cs'), 'utf8');
-assert(envDetectorCs.includes('StatusBarInstalled = statusBarInstalled'), 'EnvironmentDetector must populate StatusBarInstalled');
 const programCs = fs.readFileSync(path.join(repoRoot, 'hosts', 'antigravity', 'installer', 'Program.cs'), 'utf8');
-assert(programCs.includes('--no-zh-pack') && programCs.includes('--no-status-bar'), 'C# CLI must accept --no-zh-pack / --no-status-bar');
+assert(programCs.includes('--no-zh-pack'), 'C# CLI must accept --no-zh-pack');
 assert(programCs.includes('--inspect-dir'), 'C# CLI must accept --inspect-dir');
 const mainFormCs = fs.readFileSync(path.join(repoRoot, 'hosts', 'antigravity', 'installer', 'UI', 'MainForm.cs'), 'utf8');
 assert(mainFormCs.includes('_chkZhPack = new CheckBox') && mainFormCs.includes('Checked = false'), 'installer GUI must offer the zh-pack checkbox unchecked by default');
-assert(mainFormCs.includes('_chkStatusBar = new CheckBox'), 'installer GUI must offer the status-bar checkbox');
 assert(mainFormCs.includes('SyncOptionalCheckboxesFromInstall'), 'installer GUI must sync optional checkboxes from existing patched installs');
 
 // 7. Installer assets include the zh-pack and the default features payload
@@ -197,7 +188,7 @@ console.log('PASS: C# installer and embedded assets expose the optional componen
       translator.setLanguage('zh');
       assert.strictEqual(translator.getLanguage(), 'en', 'Translator must refuse switching to zh when zh-pack uiDict is absent');
 
-      const { StatusBar } = require(path.join(repoRoot, 'src', 'components', 'statusbar', 'StatusBar.tsx'));
+      const { SessionStatsCard } = require(path.join(repoRoot, 'src', 'components', 'stats', 'SessionStatsCard.tsx'));
       const html = renderToStaticMarkup(
         React.createElement(
           LanguageProvider,
@@ -213,14 +204,30 @@ console.log('PASS: C# installer and embedded assets expose the optional componen
             onClearHoverPopover: () => {},
             onSetFocusedDate: () => {},
           }),
-          React.createElement(StatusBar, {
-            lang: translator.getLanguage(),
-            telemetry: {
-              sessionId: 'test',
-              isStreaming: false,
-              session: { rounds: 1, steps: 2, tps: 50, modelDurationSec: 1, toolDurationSec: 0, ttftSec: 0.5 },
-              token: { totalTokens: 100, cacheHitRatePct: 50, uncachedInputTokens: 50, cacheReadTokens: 50, outputTokens: 20 },
-              context: { usedTokens: 100, limitTokens: 256000, usedPct: 1, systemPromptTokens: 0, toolDefinitionTokens: 0, chatMessageTokens: 100 },
+          React.createElement(SessionStatsCard, {
+            sessions: {
+              test: {
+                title: 'Test Session',
+                modelName: 'gemini-3.8-flash',
+                promptTokens: 100,
+                latestInput: 50,
+                latestCacheRead: 50,
+                latestOutput: 20,
+                latestThinking: 0,
+                latestResponse: 20,
+                totalTokens: 120,
+                totalInputTokens: 50,
+                totalCacheReadTokens: 50,
+                totalOutputTokens: 20,
+                compactionLimit: 256000,
+                turnsCount: 2,
+                rounds: 1,
+                steps: 2,
+                tps: 50,
+                modelDurationSec: 1,
+                toolDurationSec: 0,
+                ttftSec: 0.5,
+              },
             },
           })
         )

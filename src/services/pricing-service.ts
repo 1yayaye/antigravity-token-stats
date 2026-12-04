@@ -26,6 +26,8 @@ export interface PoolQuotaCycleMetrics {
   totalMonthlyCapUsd: number | null;
   isMonthlyExtrapolated: boolean;
   activeCyclesCount: number;
+  /** True when the current 7-day cycle contains unattributed legacy/gap costs excluded from this account. */
+  hasUnattributedInCycle?: boolean;
 }
 
 export interface QuotaCycleMetrics {
@@ -50,7 +52,9 @@ function computePoolCycleMetrics(
   stats: AggregatedStats,
   bucket: CapturedQuotaBucket | null | undefined,
   pool: QuotaPoolId,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  accountKey?: string | null,
+  capturedAtMs?: number | null
 ): PoolQuotaCycleMetrics {
   const usedFraction = bucket ? Math.min(1, Math.max(0, bucket.usedFraction)) : 0;
   const remainingFraction = bucket ? Math.min(1, Math.max(0, bucket.remainingFraction)) : 1;
@@ -69,22 +73,38 @@ function computePoolCycleMetrics(
       totalMonthlyCapUsd: null,
       isMonthlyExtrapolated: false,
       activeCyclesCount: 0,
+      hasUnattributedInCycle: false,
     };
   }
   const cycleStartMs = parsedResetMs - WEEK_MS;
   // costTimeline floors timestamps to 1-minute buckets and the server may stamp resetTime
   // after request completion; align to the bucket boundary with 1m skew so cycle-opening turns count.
   const cycleBoundaryMs = Math.floor(cycleStartMs / BUCKET_MS) * BUCKET_MS - BUCKET_MS;
+  // Align numerator cutoff to quota observation time so cached quota fractions are not divided into newer spend.
+  const cutoffMs = (typeof capturedAtMs === 'number' && Number.isFinite(capturedAtMs) && capturedAtMs <= nowMs)
+    ? capturedAtMs + BUCKET_MS
+    : nowMs + BUCKET_MS;
   const timeline = stats.activity?.costTimeline || [];
+  const filterByAccount = typeof accountKey === 'string' && accountKey.length > 0;
 
   // Cycle 0 is current; cycles 1..3 are the preceding reset-aligned weeks.
   const cycleCosts = [0, 0, 0, 0];
   let earliestPoolMs = Infinity;
+  let hasUnattributedInCycle = false;
 
   for (const item of timeline) {
     if (item.pool !== pool || !Number.isFinite(item.ts) || !(item.costUsd > 0)) continue;
+    if (filterByAccount) {
+      if (!item.accountKey) {
+        if (item.ts >= cycleBoundaryMs && item.ts <= cutoffMs) {
+          hasUnattributedInCycle = true;
+        }
+        continue;
+      }
+      if (item.accountKey !== accountKey) continue;
+    }
     if (item.ts < earliestPoolMs) earliestPoolMs = item.ts;
-    if (item.ts >= cycleBoundaryMs && item.ts <= nowMs + BUCKET_MS) {
+    if (item.ts >= cycleBoundaryMs && item.ts <= cutoffMs) {
       cycleCosts[0] += item.costUsd;
     } else if (item.ts >= cycleBoundaryMs - WEEK_MS && item.ts < cycleBoundaryMs) {
       cycleCosts[1] += item.costUsd;
@@ -112,7 +132,11 @@ function computePoolCycleMetrics(
     : null;
 
   // The first fully covered day bounds which past reset cycles can be treated as complete.
-  const historyStartMs = stats.activity?.costTimelineCoverageStartMs ?? earliestPoolMs;
+  // When scoped to an account, use that account's own coverage start rather than device-wide history.
+  const accountCoverageStart = filterByAccount
+    ? (stats.accounts?.[accountKey!]?.costTimelineCoverageStartMs ?? earliestPoolMs)
+    : (stats.activity?.costTimelineCoverageStartMs ?? earliestPoolMs);
+  const historyStartMs = accountCoverageStart;
   const coveredPastCosts = cycleCosts.slice(1).filter((_, index) =>
     !stats.meta.hasStaleSessions && cycleStartMs - (index + 1) * WEEK_MS >= historyStartMs
   );
@@ -136,6 +160,7 @@ function computePoolCycleMetrics(
     totalMonthlyCapUsd,
     isMonthlyExtrapolated,
     activeCyclesCount,
+    hasUnattributedInCycle,
   };
 }
 
@@ -148,9 +173,13 @@ export function computeQuotaCycleMetrics(
   liveQuota: LiveQuotaSummary | null | undefined,
   nowMs: number = Date.now()
 ): QuotaCycleMetrics {
+  const accountKey = liveQuota?.accountKey ?? null;
+  const parsedCapturedMs = liveQuota?.capturedAt ? new Date(liveQuota.capturedAt).getTime() : NaN;
+  const capturedAtMs = Number.isFinite(parsedCapturedMs) ? parsedCapturedMs : null;
+
   const pools: Record<QuotaPoolId, PoolQuotaCycleMetrics> = {
-    gemini: computePoolCycleMetrics(stats, liveQuota?.weeklyGemini, 'gemini', nowMs),
-    claude: computePoolCycleMetrics(stats, liveQuota?.weeklyClaude, 'claude', nowMs),
+    gemini: computePoolCycleMetrics(stats, liveQuota?.weeklyGemini, 'gemini', nowMs, accountKey, capturedAtMs),
+    claude: computePoolCycleMetrics(stats, liveQuota?.weeklyClaude, 'claude', nowMs, accountKey, capturedAtMs),
   };
 
   const validPools = (['gemini', 'claude'] as QuotaPoolId[])

@@ -28,6 +28,16 @@ export interface CostTimelineEntry {
   ts: number;
   costUsd: number;
   pool: 'gemini' | 'claude';
+  /** Non-PII account identity key when attributed; omitted for legacy/unattributed records. */
+  accountKey?: string;
+}
+
+export interface AccountStatsSlice {
+  kpis: KpiMetrics;
+  activeDaysCount: number;
+  dailyStats: Record<string, DailyStatEntry>;
+  tokenBreakdown: TokenBreakdown;
+  costTimelineCoverageStartMs: number | null;
 }
 
 export interface TokenBreakdown {
@@ -127,6 +137,8 @@ export interface AggregatedStats {
     costTimelineCoverageStartMs?: number | null;
   };
   tokenBreakdown?: TokenBreakdown;
+  /** Per-account attributed slices (tokens/cost/dailyStats/coverage); absent when no accounts attributed. */
+  accounts?: Record<string, AccountStatsSlice>;
   sessions?: Record<string, SessionSummary>;
   proxy?: ProxyStatusSummary;
   meta: {
