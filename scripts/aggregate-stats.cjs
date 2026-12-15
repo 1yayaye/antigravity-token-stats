@@ -25,7 +25,7 @@ function resolveAntigravityDir(explicitDir) {
 // the repeat cost to one statSync; the short TTL is a safety net for coarse-mtime filesystems.
 // A failed read is not cached: a transient lock must not pin a stale run state.
 const RUNNING_SNAPSHOT_TTL_MS = 1500;
-let summariesSnapshot = null; // { path, fingerprint, running, titles, at }
+let summariesSnapshot = null; // { path, fingerprint, running, titles, parents, agentNames, childrenByRoot, swarmRosters, at }
 
 function normalizeSummaryTitle(title, preview) {
   const raw = (typeof title === 'string' && title.trim())
@@ -36,51 +36,176 @@ function normalizeSummaryTitle(title, preview) {
   return collapsed.length > 120 ? `${collapsed.slice(0, 119)}…` : collapsed;
 }
 
-function readConversationSummaries(dataDir) {
-  const empty = { running: new Set(), titles: new Map() };
-  const summaryPath = path.join(dataDir, 'conversation_summaries.db');
-  if (!fs.existsSync(summaryPath)) {
-    summariesSnapshot = null;
-    return empty;
+function resolveHierarchyRoot(sessionId, parents) {
+  let cur = sessionId;
+  const visited = new Set();
+  for (let depth = 0; depth < 12; depth++) {
+    if (!cur || visited.has(cur)) break;
+    visited.add(cur);
+    const parent = parents.get(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
   }
+  return cur;
+}
+
+function readSwarmRosters(dataDir, parents, agentNames) {
+  const swarmRosters = new Map();
+  const brainDir = path.join(dataDir, 'brain');
+  if (!fs.existsSync(brainDir)) return swarmRosters;
+  let folders = [];
+  try {
+    folders = fs.readdirSync(brainDir);
+  } catch {
+    return swarmRosters;
+  }
+  for (const folder of folders) {
+    const membersPath = path.join(brainDir, folder, '.system_generated', 'swarm', 'members.json');
+    if (!fs.existsSync(membersPath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+      const rawMembers = parsed && typeof parsed.members === 'object' && parsed.members ? parsed.members : {};
+      const membersBySessionId = new Map();
+      for (const [memberName, info] of Object.entries(rawMembers)) {
+        const mId = typeof info?.conversation_id === 'string' ? info.conversation_id.trim() : '';
+        if (!mId) continue;
+        const role = info.role === 'coordinator' || mId === folder ? 'coordinator' : 'worker';
+        membersBySessionId.set(mId, {
+          name: memberName,
+          role,
+          killed: Boolean(info.killed),
+          modelName: typeof info.model === 'string' ? info.model : '',
+        });
+        if (mId !== folder && !parents.has(mId)) {
+          parents.set(mId, folder);
+        }
+        if (role !== 'coordinator' && !agentNames.has(mId)) {
+          agentNames.set(mId, memberName);
+        }
+      }
+      const title = typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null;
+      swarmRosters.set(folder, { title, membersBySessionId });
+    } catch {}
+  }
+  return swarmRosters;
+}
+
+function buildHierarchyIndex(parents, swarmRosters) {
+  const childrenByRoot = new Map();
+  const allIds = new Set([...parents.keys(), ...swarmRosters.keys()]);
+  for (const id of allIds) {
+    const rootId = resolveHierarchyRoot(id, parents);
+    if (!rootId || rootId === id) continue;
+    let set = childrenByRoot.get(rootId);
+    if (!set) {
+      set = new Set();
+      childrenByRoot.set(rootId, set);
+    }
+    set.add(id);
+  }
+  return childrenByRoot;
+}
+
+function readConversationSummaries(dataDir) {
+  const empty = {
+    running: new Set(),
+    titles: new Map(),
+    parents: new Map(),
+    agentNames: new Map(),
+    childrenByRoot: new Map(),
+    swarmRosters: new Map(),
+  };
+  const summaryPath = path.join(dataDir, 'conversation_summaries.db');
+  const hasSummaryDb = fs.existsSync(summaryPath);
 
   let fingerprint = null;
-  try {
-    fingerprint = getFileFingerprint(summaryPath, true);
-  } catch (err) {
-    return empty;
+  if (hasSummaryDb) {
+    try {
+      fingerprint = getFileFingerprint(summaryPath, true);
+    } catch {
+      return empty;
+    }
   }
   const cached = summariesSnapshot;
-  if (cached && cached.path === summaryPath && fingerprintsEqual(cached.fingerprint, fingerprint)
+  if (cached && cached.dataDir === dataDir
+    && ((!hasSummaryDb && !cached.hasSummaryDb) || (hasSummaryDb && cached.hasSummaryDb && fingerprintsEqual(cached.fingerprint, fingerprint)))
     && Date.now() - cached.at < RUNNING_SNAPSHOT_TTL_MS) {
-    return { running: cached.running, titles: cached.titles };
+    return {
+      running: cached.running,
+      titles: cached.titles,
+      parents: cached.parents,
+      agentNames: cached.agentNames,
+      childrenByRoot: cached.childrenByRoot,
+      swarmRosters: cached.swarmRosters,
+    };
   }
+
+  const running = new Set();
+  const titles = new Map();
+  const parents = new Map();
+  const agentNames = new Map();
 
   let db = null;
   try {
-    db = new DatabaseSync(summaryPath, { readOnly: true });
-    const columns = new Set(
-      db.prepare('PRAGMA table_info(conversation_summaries)').all().map(col => col.name)
-    );
-    const selectCols = ['conversation_id', 'status', 'not_fully_idle'];
-    const hasTitle = columns.has('title');
-    const hasPreview = columns.has('preview');
-    if (hasTitle) selectCols.push('title');
-    if (hasPreview) selectCols.push('preview');
+    if (hasSummaryDb) {
+      db = new DatabaseSync(summaryPath, { readOnly: true });
+      const columns = new Set(
+        db.prepare('PRAGMA table_info(conversation_summaries)').all().map(col => col.name)
+      );
+      const selectCols = ['conversation_id', 'status', 'not_fully_idle'];
+      const hasTitle = columns.has('title');
+      const hasPreview = columns.has('preview');
+      const hasParent = columns.has('parent_conversation_id');
+      const hasAgentName = columns.has('agent_name');
+      if (hasTitle) selectCols.push('title');
+      if (hasPreview) selectCols.push('preview');
+      if (hasParent) selectCols.push('parent_conversation_id');
+      if (hasAgentName) selectCols.push('agent_name');
 
-    const running = new Set();
-    const titles = new Map();
-    for (const row of db.prepare(`SELECT ${selectCols.join(', ')} FROM conversation_summaries`).all()) {
-      if (row.status !== 'CASCADE_RUN_STATUS_IDLE' || Number(row.not_fully_idle) === 1) {
-        running.add(row.conversation_id);
+      for (const row of db.prepare(`SELECT ${selectCols.join(', ')} FROM conversation_summaries`).all()) {
+        if (row.status !== 'CASCADE_RUN_STATUS_IDLE' || Number(row.not_fully_idle) === 1) {
+          running.add(row.conversation_id);
+        }
+        if (hasTitle || hasPreview) {
+          const normalized = normalizeSummaryTitle(row.title, row.preview);
+          if (normalized) titles.set(row.conversation_id, normalized);
+        }
+        if (hasParent && typeof row.parent_conversation_id === 'string') {
+          const pId = row.parent_conversation_id.trim();
+          if (pId && pId !== row.conversation_id) parents.set(row.conversation_id, pId);
+        }
+        if (hasAgentName && typeof row.agent_name === 'string') {
+          const aName = row.agent_name.trim();
+          if (aName) agentNames.set(row.conversation_id, aName);
+        }
       }
-      if (hasTitle || hasPreview) {
-        const normalized = normalizeSummaryTitle(row.title, row.preview);
-        if (normalized) titles.set(row.conversation_id, normalized);
+
+      const hasParentsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='conversation_parents'").get();
+      if (hasParentsTable) {
+        for (const row of db.prepare('SELECT conversation_id, parent_id FROM conversation_parents').all()) {
+          if (row.conversation_id && row.parent_id && row.conversation_id !== row.parent_id && !parents.has(row.conversation_id)) {
+            parents.set(row.conversation_id, row.parent_id);
+          }
+        }
       }
     }
-    summariesSnapshot = { path: summaryPath, fingerprint, running, titles, at: Date.now() };
-    return { running, titles };
+
+    const swarmRosters = readSwarmRosters(dataDir, parents, agentNames);
+    const childrenByRoot = buildHierarchyIndex(parents, swarmRosters);
+    summariesSnapshot = {
+      dataDir,
+      hasSummaryDb,
+      path: summaryPath,
+      fingerprint,
+      running,
+      titles,
+      parents,
+      agentNames,
+      childrenByRoot,
+      swarmRosters,
+      at: Date.now(),
+    };
+    return { running, titles, parents, agentNames, childrenByRoot, swarmRosters };
   } catch (err) {
     // Summaries DB busy/locked while the host writes: treat everything as idle. Keep the
     // previous snapshot so a lock does not turn every heartbeat tick into a fresh open.
@@ -89,7 +214,9 @@ function readConversationSummaries(dataDir) {
       try { db.close(); } catch {}
     }
   }
-  return empty;
+  const swarmRosters = readSwarmRosters(dataDir, parents, agentNames);
+  const childrenByRoot = buildHierarchyIndex(parents, swarmRosters);
+  return { running, titles, parents, agentNames, childrenByRoot, swarmRosters };
 }
 
 function readSessionTitle(sessionId, dataDir) {
@@ -1211,12 +1338,18 @@ function computeStats(force = false, dataDir) {
       if (genCost > 0 && typeof tsMs === 'number' && !isNaN(tsMs)) {
         const bucketTs = Math.floor(tsMs / 60000) * 60000;
         const pool = classifyQuotaPool(usage.modelName);
+        const genTokens = Math.max(0, usage.totalTokens || 0);
+        const modelKey = resolveOfficialModelId(usage.modelName) || String(usage.modelName || '').trim() || null;
         const key = accountKey ? `${bucketTs}:${pool}:${accountKey}` : `${bucketTs}:${pool}`;
-        const existing = realCostTimelineMap.get(key);
-        if (existing) {
-          existing.costUsd += genCost;
-        } else {
-          realCostTimelineMap.set(key, { ts: bucketTs, costUsd: genCost, pool, ...(accountKey ? { accountKey } : {}) });
+        let existing = realCostTimelineMap.get(key);
+        if (!existing) {
+          existing = { ts: bucketTs, costUsd: 0, pool, ...(accountKey ? { accountKey } : {}) };
+          realCostTimelineMap.set(key, existing);
+        }
+        existing.costUsd += genCost;
+        if (genTokens > 0 && modelKey) {
+          if (!existing.modelTokens) existing.modelTokens = {};
+          existing.modelTokens[modelKey] = (existing.modelTokens[modelKey] || 0) + genTokens;
         }
       }
     }
@@ -1400,10 +1533,20 @@ function computeStats(force = false, dataDir) {
 
     const sessionCostRounded = metrics.costUsd;
     const isRunning = summaries.running.has(sId);
-    const title = summaries.titles.get(sId) || null;
+    const title = summaries.titles.get(sId) || summaries.swarmRosters.get(sId)?.title || null;
     const lastActiveAt = metrics.mtimeMs || null;
+    const parentSessionId = summaries.parents.get(sId) || null;
+    const resolvedRootId = parentSessionId ? resolveHierarchyRoot(sId, summaries.parents) : null;
+    const swarmRootId = resolvedRootId && resolvedRootId !== sId ? resolvedRootId : null;
+    const agentName = summaries.agentNames.get(sId) || null;
 
-    const summary = { ...buildSessionSummary(sId, metrics, isRunning, title), costUsd: sessionCostRounded };
+    const summary = {
+      ...buildSessionSummary(sId, metrics, isRunning, title),
+      costUsd: sessionCostRounded,
+      ...(parentSessionId ? { parentSessionId } : {}),
+      ...(swarmRootId ? { swarmRootId } : {}),
+      ...(agentName ? { agentName } : {}),
+    };
     if (isRunning || (lastActiveAt !== null && nowMs - lastActiveAt < SESSION_LIVE_WINDOW_MS)) {
       sessionsSummary[sId] = summary;
     }
@@ -1415,6 +1558,31 @@ function computeStats(force = false, dataDir) {
   }
   if (newestSessionSummary && newestSessionId && !sessionsSummary[newestSessionId]) {
     sessionsSummary[newestSessionId] = newestSessionSummary;
+  }
+
+  // Ensure any root session whose family is visible in sessionsSummary gets its Swarm rollup attached.
+  const swarmRootIds = new Set();
+  for (const sId of Object.keys(sessionsSummary)) {
+    const rootId = resolveHierarchyRoot(sId, summaries.parents);
+    if (summaries.childrenByRoot.has(rootId) || summaries.swarmRosters.has(rootId)) {
+      swarmRootIds.add(rootId);
+    }
+  }
+  for (const rootId of swarmRootIds) {
+    if (!sessionsSummary[rootId]) {
+      const rootMetrics = sessionMetrics.get(rootId);
+      if (rootMetrics) {
+        const rootTitle = summaries.titles.get(rootId) || summaries.swarmRosters.get(rootId)?.title || null;
+        sessionsSummary[rootId] = {
+          ...buildSessionSummary(rootId, rootMetrics, summaries.running.has(rootId), rootTitle),
+          costUsd: rootMetrics.costUsd,
+        };
+      }
+    }
+    if (sessionsSummary[rootId]) {
+      const rollup = buildSwarmRollup(rootId, mId => sessionMetrics.get(mId) || null, summaries);
+      if (rollup) sessionsSummary[rootId].swarm = rollup;
+    }
   }
 
   // 1. Format tokens helper (B, M, K)
@@ -1523,6 +1691,7 @@ function computeStats(force = false, dataDir) {
       costUsd: Math.round((item.costUsd + Number.EPSILON) * 10000) / 10000,
       pool: item.pool,
       ...(item.accountKey ? { accountKey: item.accountKey } : {}),
+      ...(item.modelTokens ? { modelTokens: item.modelTokens } : {}),
     }))
     .sort((a, b) => a.ts - b.ts);
   // shortcut: deleted conversation files are invisible; add per-source coverage markers if that becomes a supported case.
@@ -2007,6 +2176,115 @@ function buildSessionSummary(sId, metrics, isRunning, title = null) {
   };
 }
 
+function buildSwarmRollup(rootId, getMetricsForSession, summaries) {
+  const roster = summaries.swarmRosters.get(rootId) || null;
+  const childIds = summaries.childrenByRoot.get(rootId);
+  const memberIds = new Set([rootId]);
+  if (childIds) {
+    for (const cId of childIds) memberIds.add(cId);
+  }
+  if (roster) {
+    for (const mId of roster.membersBySessionId.keys()) memberIds.add(mId);
+  }
+  if (memberIds.size <= 1 && !roster) return null;
+
+  const members = [];
+  let totalInputTokens = 0;
+  let totalCacheReadTokens = 0;
+  let totalOutputTokens = 0;
+  let totalThinkingTokens = 0;
+  let totalResponseTokens = 0;
+  let totalCostUsd = 0;
+  let totalRounds = 0;
+  let totalSteps = 0;
+  let modelDurationSec = 0;
+  let toolDurationSec = 0;
+  let activeCount = 0;
+
+  for (const mId of memberIds) {
+    const m = getMetricsForSession(mId);
+    const rosterEntry = roster?.membersBySessionId.get(mId);
+    if (!m && !rosterEntry) continue;
+
+    const input = m?.inputTokens || 0;
+    const cacheRead = m?.cacheReadTokens || 0;
+    const output = m?.outputTokens || 0;
+    const thinking = m?.thinkingTokens || 0;
+    const response = m?.responseTokens || 0;
+    const totalTokens = m?.tokensFromDb || (input + cacheRead + output);
+    const cost = typeof m?.costUsd === 'number' ? m.costUsd : 0;
+    const isRunning = summaries.running.has(mId);
+    const lastUsage = m?.generationUsages?.length > 0 ? m.generationUsages[m.generationUsages.length - 1] : null;
+    const modelName = lastUsage?.modelName || m?.topModel || rosterEntry?.modelName || '';
+    const perf = m?.perf;
+
+    totalInputTokens += input;
+    totalCacheReadTokens += cacheRead;
+    totalOutputTokens += output;
+    totalThinkingTokens += thinking;
+    totalResponseTokens += response;
+    totalCostUsd += cost;
+    totalRounds += perf?.rounds || (m ? 1 : 0);
+    totalSteps += perf?.steps || 0;
+    modelDurationSec += perf?.modelDurationSec || 0;
+    toolDurationSec += perf?.toolDurationSec || 0;
+    if (isRunning) activeCount++;
+
+    const role = mId === rootId
+      ? 'coordinator'
+      : (rosterEntry?.role || (roster ? 'worker' : 'subagent'));
+    const name = mId === rootId
+      ? (rosterEntry?.name || 'coordinator')
+      : (rosterEntry?.name || summaries.agentNames.get(mId) || summaries.titles.get(mId) || `#${mId.slice(0, 8)}`);
+
+    members.push({
+      sessionId: mId,
+      name,
+      role,
+      ...(modelName ? { modelName } : {}),
+      isRunning,
+      ...(rosterEntry?.killed ? { killed: true } : {}),
+      totalTokens,
+      ...(cost > 0 ? { costUsd: Math.round(cost * 10000) / 10000 } : {}),
+      turnsCount: m?.generationUsages?.length || 0,
+    });
+  }
+
+  if (members.length <= 1 && !roster) return null;
+
+  members.sort((a, b) => {
+    if (a.sessionId === rootId) return -1;
+    if (b.sessionId === rootId) return 1;
+    return (b.totalTokens - a.totalTokens) || a.name.localeCompare(b.name);
+  });
+
+  const totalTokens = totalInputTokens + totalCacheReadTokens + totalOutputTokens;
+  const totalPrompt = totalInputTokens + totalCacheReadTokens;
+  const cacheHitRatePct = totalPrompt > 0 ? Math.round((totalCacheReadTokens / totalPrompt) * 1000) / 10 : null;
+  const title = roster?.title || summaries.titles.get(rootId) || null;
+
+  return {
+    coordinatorId: rootId,
+    ...(title ? { title } : {}),
+    isNativeSwarm: Boolean(roster),
+    memberCount: members.length,
+    activeCount,
+    totalTokens,
+    totalInputTokens,
+    totalCacheReadTokens,
+    totalOutputTokens,
+    totalThinkingTokens,
+    totalResponseTokens,
+    cacheHitRatePct,
+    costUsd: Math.round(totalCostUsd * 10000) / 10000,
+    rounds: totalRounds,
+    steps: totalSteps,
+    modelDurationSec,
+    toolDurationSec,
+    members,
+  };
+}
+
 function readSingleSession(sessionId, dataDir) {
   if (!sessionId || typeof sessionId !== 'string') return null;
   if (sessionId.includes('..') || sessionId.includes('/') || sessionId.includes('\\')) return null;
@@ -2016,14 +2294,36 @@ function readSingleSession(sessionId, dataDir) {
     const { metrics } = readSessionSnapshot(path.join(agDir, 'conversations', `${sessionId}.db`));
     if (!metrics) return null;
     const summaries = readConversationSummaries(agDir);
+    const parentSessionId = summaries.parents.get(sessionId) || null;
+    const resolvedRootId = parentSessionId ? resolveHierarchyRoot(sessionId, summaries.parents) : null;
+    const swarmRootId = resolvedRootId && resolvedRootId !== sessionId ? resolvedRootId : null;
+    const agentName = summaries.agentNames.get(sessionId) || null;
+    const title = summaries.titles.get(sessionId) || summaries.swarmRosters.get(sessionId)?.title || null;
+    let swarm = null;
+    if (summaries.childrenByRoot.has(sessionId) || summaries.swarmRosters.has(sessionId)) {
+      const convDir = path.join(agDir, 'conversations');
+      swarm = buildSwarmRollup(sessionId, mId => {
+        if (mId === sessionId) return metrics;
+        if (!mId || mId.includes('..') || mId.includes('/') || mId.includes('\\')) return null;
+        try {
+          return readSessionSnapshot(path.join(convDir, `${mId}.db`)).metrics;
+        } catch {
+          return null;
+        }
+      }, summaries);
+    }
     return {
       sessionId,
       ...buildSessionSummary(
         sessionId,
         metrics,
         summaries.running.has(sessionId),
-        summaries.titles.get(sessionId) || null,
+        title,
       ),
+      ...(parentSessionId ? { parentSessionId } : {}),
+      ...(swarmRootId ? { swarmRootId } : {}),
+      ...(agentName ? { agentName } : {}),
+      ...(swarm ? { swarm } : {}),
       totalThinkingTokens: metrics.thinkingTokens,
       totalResponseTokens: metrics.responseTokens,
       turnOutputTokens: metrics.turnOutputTokens,

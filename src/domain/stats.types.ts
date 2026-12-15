@@ -30,6 +30,8 @@ export interface CostTimelineEntry {
   pool: 'gemini' | 'claude';
   /** Non-PII account identity key when attributed; omitted for legacy/unattributed records. */
   accountKey?: string;
+  /** Per-model total tokens consumed in this minute bucket (optional for legacy snapshots). */
+  modelTokens?: Record<string, number>;
 }
 
 export interface AccountStatsSlice {
@@ -57,9 +59,50 @@ export interface TokenBreakdown {
   reasoningPct: number;
 }
 
+export interface SwarmMemberSummary {
+  sessionId: string;
+  name: string;
+  role: 'coordinator' | 'worker' | 'subagent';
+  modelName?: string;
+  isRunning?: boolean;
+  killed?: boolean;
+  totalTokens: number;
+  costUsd?: number;
+  turnsCount: number;
+}
+
+export interface SwarmRollupSummary {
+  coordinatorId: string;
+  title?: string;
+  isNativeSwarm: boolean;
+  memberCount: number;
+  activeCount: number;
+  totalTokens: number;
+  totalInputTokens: number;
+  totalCacheReadTokens: number;
+  totalOutputTokens: number;
+  totalThinkingTokens: number;
+  totalResponseTokens: number;
+  cacheHitRatePct: number | null;
+  costUsd: number;
+  rounds: number;
+  steps: number;
+  modelDurationSec: number;
+  toolDurationSec: number;
+  members: SwarmMemberSummary[];
+}
+
 export interface SessionSummary {
   /** Normalized conversation title from host conversation_summaries when available. */
   title?: string;
+  /** Parent conversation ID when this session is a Swarm worker or subagent. */
+  parentSessionId?: string;
+  /** Top-level Swarm / root conversation ID when nested under a hierarchy. */
+  swarmRootId?: string;
+  /** Worker or subagent role name (from members.json or conversation_summaries.agent_name). */
+  agentName?: string;
+  /** Rolled-up metrics for the entire Swarm / subagent tree anchored at this root session. */
+  swarm?: SwarmRollupSummary;
   /** Host run state (conversation_summaries.status); absent when the summaries DB is unavailable. */
   isRunning?: boolean;
   /** Model calls completed since the last user input step, with their exact token sum. */
@@ -195,7 +238,7 @@ declare global {
     __ANTIGRAVITY_OBSERVER__?: MutationObserver | null;
     __ANTIGRAVITY_REQUEST_SYNC__?: (sessionId?: string | null) => void;
     __ANTIGRAVITY_SYNC_BRIDGE__?: {
-      requestSync: (payload?: { sessionId?: string | null; action?: string; key?: string; value?: unknown } | string) => Promise<any>;
+      requestSync: (payload?: { sessionId?: string | null; action?: string; key?: string; value?: unknown; lang?: 'en' | 'zh' } | string) => Promise<any>;
     };
     __ANTIGRAVITY_CDP_SYNC__?: (rawPayload: string) => void;
     __ANTIGRAVITY_STATS_LISTENER__?: {

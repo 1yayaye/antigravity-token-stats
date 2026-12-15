@@ -15,6 +15,11 @@ export const SUBSCRIPTION_PRESETS: Record<SubscriptionTierId, SubscriptionTierCo
   ultra_20x: { id: 'ultra_20x', name: 'Google AI Ultra (20x)', monthlyFeeUsd: 199.99, labelKey: 'tierUltra20x' },
 };
 
+export interface PoolModelTokenUsage {
+  model: string;
+  tokens: number;
+}
+
 export interface PoolQuotaCycleMetrics {
   pool: QuotaPoolId;
   bucket: CapturedQuotaBucket | null;
@@ -28,6 +33,10 @@ export interface PoolQuotaCycleMetrics {
   activeCyclesCount: number;
   /** True when the current 7-day cycle contains unattributed legacy/gap costs excluded from this account. */
   hasUnattributedInCycle?: boolean;
+  /** Per-model total tokens consumed in the current 7-day cycle, sorted descending by tokens. */
+  weeklyModelTokens: PoolModelTokenUsage[];
+  /** Sum of tokens across all models in the current 7-day cycle for this pool. */
+  weeklyTotalTokens: number;
 }
 
 export interface QuotaCycleMetrics {
@@ -74,6 +83,8 @@ function computePoolCycleMetrics(
       isMonthlyExtrapolated: false,
       activeCyclesCount: 0,
       hasUnattributedInCycle: false,
+      weeklyModelTokens: [],
+      weeklyTotalTokens: 0,
     };
   }
   const cycleStartMs = parsedResetMs - WEEK_MS;
@@ -89,11 +100,14 @@ function computePoolCycleMetrics(
 
   // Cycle 0 is current; cycles 1..3 are the preceding reset-aligned weeks.
   const cycleCosts = [0, 0, 0, 0];
+  const weeklyModelTokensMap = new Map<string, number>();
   let earliestPoolMs = Infinity;
   let hasUnattributedInCycle = false;
 
   for (const item of timeline) {
-    if (item.pool !== pool || !Number.isFinite(item.ts) || !(item.costUsd > 0)) continue;
+    const hasCost = item.costUsd > 0;
+    const hasModelTokens = Boolean(item.modelTokens);
+    if (item.pool !== pool || !Number.isFinite(item.ts) || (!hasCost && !hasModelTokens)) continue;
     if (filterByAccount) {
       if (!item.accountKey) {
         if (item.ts >= cycleBoundaryMs && item.ts <= cutoffMs) {
@@ -103,20 +117,38 @@ function computePoolCycleMetrics(
       }
       if (item.accountKey !== accountKey) continue;
     }
-    if (item.ts < earliestPoolMs) earliestPoolMs = item.ts;
-    if (item.ts >= cycleBoundaryMs && item.ts <= cutoffMs) {
-      cycleCosts[0] += item.costUsd;
-    } else if (item.ts >= cycleBoundaryMs - WEEK_MS && item.ts < cycleBoundaryMs) {
-      cycleCosts[1] += item.costUsd;
-    } else if (item.ts >= cycleBoundaryMs - 2 * WEEK_MS && item.ts < cycleBoundaryMs - WEEK_MS) {
-      cycleCosts[2] += item.costUsd;
-    } else if (item.ts >= cycleBoundaryMs - 3 * WEEK_MS && item.ts < cycleBoundaryMs - 2 * WEEK_MS) {
-      cycleCosts[3] += item.costUsd;
+    const inCurrentCycle = item.ts >= cycleBoundaryMs && item.ts <= cutoffMs;
+    if (hasCost) {
+      if (item.ts < earliestPoolMs) earliestPoolMs = item.ts;
+      if (inCurrentCycle) {
+        cycleCosts[0] += item.costUsd;
+      } else if (item.ts >= cycleBoundaryMs - WEEK_MS && item.ts < cycleBoundaryMs) {
+        cycleCosts[1] += item.costUsd;
+      } else if (item.ts >= cycleBoundaryMs - 2 * WEEK_MS && item.ts < cycleBoundaryMs - WEEK_MS) {
+        cycleCosts[2] += item.costUsd;
+      } else if (item.ts >= cycleBoundaryMs - 3 * WEEK_MS && item.ts < cycleBoundaryMs - 2 * WEEK_MS) {
+        cycleCosts[3] += item.costUsd;
+      }
+    }
+    if (inCurrentCycle && item.modelTokens) {
+      for (const [model, rawTokens] of Object.entries(item.modelTokens)) {
+        if (typeof rawTokens === 'number' && Number.isFinite(rawTokens) && rawTokens > 0 && model) {
+          weeklyModelTokensMap.set(model, (weeklyModelTokensMap.get(model) || 0) + rawTokens);
+        }
+      }
     }
   }
 
   // Trust the official zero-use reading when it conflicts with the local timeline.
-  if (bucket.usedFraction === 0) cycleCosts[0] = 0;
+  if (bucket.usedFraction === 0) {
+    cycleCosts[0] = 0;
+    weeklyModelTokensMap.clear();
+  }
+
+  const weeklyModelTokens: PoolModelTokenUsage[] = Array.from(weeklyModelTokensMap.entries())
+    .map(([model, tokens]) => ({ model, tokens: Math.round(tokens) }))
+    .sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model));
+  const weeklyTotalTokens = weeklyModelTokens.reduce((sum, entry) => sum + entry.tokens, 0);
 
   const weeklyCostUsd = roundUsd(cycleCosts[0]);
 
@@ -161,6 +193,8 @@ function computePoolCycleMetrics(
     isMonthlyExtrapolated,
     activeCyclesCount,
     hasUnattributedInCycle,
+    weeklyModelTokens,
+    weeklyTotalTokens,
   };
 }
 

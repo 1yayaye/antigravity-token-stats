@@ -53,6 +53,10 @@ async function main() {
           if (msg.id === id) {
             ws.removeEventListener('message', onMsg);
             if (msg.error) rej(new Error(msg.error.message));
+            else if (msg.result?.exceptionDetails) {
+              const ex = msg.result.exceptionDetails;
+              rej(new Error(ex.exception?.description || ex.text || 'Runtime.evaluate exception'));
+            }
             else res(msg.result?.result?.value);
           }
         };
@@ -65,17 +69,34 @@ async function main() {
       try {
         console.log('[CDP] WebSocket connected successfully');
 
-        // 1. Open Settings -> Usage Stats via the injected nav button
+        // 1. Ensure Settings modal is open, then open Settings -> Usage Stats via the injected nav button
         console.log('[Test 1] Opening Settings -> Usage Stats...');
+        const openedSettings = await sendCommand('Runtime.evaluate', {
+          expression: `(() => {
+            if (document.querySelector('.settings-modal-container')) return false;
+            const settingsBtn = Array.from(document.querySelectorAll('button'))
+              .find(b => (b.getAttribute('data-testid') || '').includes('settings'));
+            if (settingsBtn) {
+              settingsBtn.click();
+              return true;
+            }
+            return false;
+          })()`,
+          returnByValue: true
+        });
+        if (openedSettings) {
+          await new Promise(r => setTimeout(r, 400));
+        }
+
         await sendCommand('Runtime.evaluate', {
-          expression: `
+          expression: `(() => {
             const navBtn = document.getElementById('antigravity-stats-nav-btn');
             if (navBtn) {
               navBtn.click();
             } else {
               console.warn('[TokenStats] Usage Stats nav button not found — is the Settings modal open?');
             }
-          `
+          })()`
         });
 
         // Wait 1.5s for the view and live quota fetch to render

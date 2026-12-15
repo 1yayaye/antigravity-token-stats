@@ -69,6 +69,15 @@ const FULL_SCAN_MIN_GAP_MS = 2000;
 const pendingSessionIds = new Set();
 let sessionTimer = null;
 const hookedWindows = new WeakSet();
+const injectedSwarmFrames = new WeakSet();
+let currentUiLanguage = (() => {
+  try {
+    const saved = readPreferences()?.ui?.language;
+    return saved === 'zh' || saved === 'en' ? saved : null;
+  } catch {
+    return null;
+  }
+})();
 // Keep on-demand historical sessions across full-scan broadcasts so viewing a >24h
 // idle conversation does not flicker to zero whenever computeStats trims sessions.
 const pinnedSessionIds = new Set();
@@ -289,6 +298,54 @@ async function injectStatsIntoWindow(target) {
   }
 }
 
+function isSwarmBoardFrame(frame) {
+  if (!frame || typeof frame.url !== 'string') return false;
+  if (typeof frame.isDestroyed === 'function' && frame.isDestroyed()) return false;
+  return frame.url.startsWith('plugin://swarm--swarm_board');
+}
+
+function getSwarmBoardFrames(wc) {
+  const frames = wc?.mainFrame?.framesInSubtree;
+  if (!Array.isArray(frames)) return [];
+  return frames.filter(isSwarmBoardFrame);
+}
+
+async function injectI18nIntoSwarmFrame(frame) {
+  if (!isSwarmBoardFrame(frame)) return;
+  try {
+    const zhPackCode = getZhPackCode();
+    if (!zhPackCode) return;
+    if (injectedSwarmFrames.has(frame)) {
+      if (currentUiLanguage) {
+        await frame.executeJavaScript(`window.${contract.WINDOW_FRAME_I18N}?.setLanguage(${JSON.stringify(currentUiLanguage)})`);
+      }
+      return;
+    }
+    injectedSwarmFrames.add(frame);
+    if (currentUiLanguage) {
+      await frame.executeJavaScript(`window.${contract.WINDOW_FRAME_LANG} = ${JSON.stringify(currentUiLanguage)};`);
+    }
+    await frame.executeJavaScript(zhPackCode);
+  } catch (err) {
+    debugWarn('[TokenStats Loader] Swarm frame i18n inject error:', err?.message || err);
+  }
+}
+
+function broadcastUiLanguageToFrames(lang) {
+  if (lang !== 'zh' && lang !== 'en') return;
+  currentUiLanguage = lang;
+  for (const wc of getAllCandidateWebContents()) {
+    if (!isAntigravityMainWindow(wc)) continue;
+    for (const frame of getSwarmBoardFrames(wc)) {
+      if (injectedSwarmFrames.has(frame)) {
+        frame.executeJavaScript(`window.${contract.WINDOW_FRAME_I18N}?.setLanguage(${JSON.stringify(lang)})`).catch(() => {});
+      } else {
+        injectI18nIntoSwarmFrame(frame);
+      }
+    }
+  }
+}
+
 function hookWindow(target) {
   const wc = resolveWebContents(target);
   if (!wc || hookedWindows.has(wc)) return;
@@ -298,10 +355,27 @@ function hookWindow(target) {
   if (typeof wc.on === 'function') {
     wc.on('did-finish-load', () => {
       injectStatsIntoWindow(wc);
+      for (const frame of getSwarmBoardFrames(wc)) {
+        injectI18nIntoSwarmFrame(frame);
+      }
+    });
+    wc.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+      if (isMainFrame) return;
+      try {
+        const frame = electron?.webFrameMain?.fromId?.(frameProcessId, frameRoutingId);
+        if (frame && isSwarmBoardFrame(frame)) {
+          injectI18nIntoSwarmFrame(frame);
+        } else {
+          for (const f of getSwarmBoardFrames(wc)) injectI18nIntoSwarmFrame(f);
+        }
+      } catch {}
     });
 
     if (isAntigravityMainWindow(wc) && typeof wc.isLoading === 'function' && !wc.isLoading()) {
       injectStatsIntoWindow(wc);
+      for (const frame of getSwarmBoardFrames(wc)) {
+        injectI18nIntoSwarmFrame(frame);
+      }
     }
   }
 }
@@ -352,15 +426,16 @@ function broadcastStats(stats) {
     (() => {
       const nextStats = ${JSON.stringify(stats)};
       const prevSessions = window.${contract.WINDOW_STATS} && window.${contract.WINDOW_STATS}.sessions;
-      const match = typeof window !== 'undefined' && window.location && window.location.pathname
-        ? window.location.pathname.match(/\\/c\\/([a-zA-Z0-9_-]+)/)
-        : null;
+      const pathname = typeof window !== 'undefined' && window.location && window.location.pathname
+        ? window.location.pathname
+        : '';
+      const match = pathname.match(/\\/c\\/([a-zA-Z0-9_-]+)/) || pathname.match(/\\/forked\\/[a-zA-Z0-9_-]+\\/([a-zA-Z0-9_-]+)/);
       const activeIds = new Set();
       if (match && match[1]) activeIds.add(match[1]);
       if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
         document.querySelectorAll('[data-testid="conversation-view"][data-cascade-id]').forEach((el) => {
           const cid = el.getAttribute('data-cascade-id');
-          if (cid) activeIds.add(cid);
+          if (cid && cid !== 'conversation') activeIds.add(cid);
         });
       }
       if (prevSessions) {
@@ -407,8 +482,10 @@ function broadcastSessionUpdate(sessionId, sessionData) {
 
 // Single-session reads are cheap (~25ms); the full 400+ DB rescan is not, so a running task must
 // never trigger one per model call. Full scans are throttled, the pill is fed by pushSessionUpdate.
-function pushSessionUpdate(sessionId) {
-  if (!readSingleSession) return;
+function pushSessionUpdate(sessionId, visited) {
+  const seen = visited instanceof Set ? visited : new Set();
+  if (!readSingleSession || !sessionId || seen.has(sessionId)) return;
+  seen.add(sessionId);
   try {
     const single = readSingleSession(sessionId);
     if (!single) return;
@@ -417,6 +494,10 @@ function pushSessionUpdate(sessionId) {
     if (!lastStats.sessions) lastStats.sessions = {};
     lastStats.sessions[sessionId] = single;
     broadcastSessionUpdate(sessionId, single);
+    const rootId = single.swarmRootId || single.parentSessionId;
+    if (rootId && !seen.has(rootId)) {
+      pushSessionUpdate(rootId, seen);
+    }
   } catch (e) {}
 }
 
@@ -427,7 +508,9 @@ function scheduleSessionPush(sessionId) {
     sessionTimer = null;
     const ids = Array.from(pendingSessionIds);
     pendingSessionIds.clear();
-    ids.forEach(pushSessionUpdate);
+    for (const id of ids) {
+      pushSessionUpdate(id);
+    }
   }, 150);
 }
 
@@ -515,7 +598,11 @@ function setupWatchers() {
   if (fs.existsSync(brainDir)) {
     try {
       const brainWatcher = fs.watch(brainDir, { recursive: true }, (eventType, filename) => {
-        if (!filename || filename.includes('transcript.jsonl')) {
+        if (!filename || filename.includes('transcript.jsonl') || filename.endsWith('members.json')) {
+          if (filename && filename.endsWith('members.json')) {
+            const rootId = filename.split(/[\\/]/)[0];
+            if (rootId) scheduleSessionPush(rootId);
+          }
           schedulePush(`brain:${filename || eventType}`);
         }
       });
@@ -568,6 +655,23 @@ function init() {
         } catch (err) {
           return { success: false, error: err?.message || String(err) };
         }
+      }
+
+      if (payload && typeof payload === 'object' && payload.action === contract.IPC_ACTION_SET_UI_LANG) {
+        if (event && event.sender && !isAntigravityMainWindow(event.sender)) {
+          return { success: false, error: 'Unauthorized sender' };
+        }
+        const lang = payload.lang;
+        if (lang !== 'zh' && lang !== 'en') {
+          return { success: false, error: 'Invalid language' };
+        }
+        try {
+          if (typeof updateUiPreference === 'function') {
+            updateUiPreference('language', lang);
+          }
+        } catch {}
+        broadcastUiLanguageToFrames(lang);
+        return { success: true, lang };
       }
 
       if (payload && typeof payload === 'object' && payload.action === 'open-proxy-logs') {

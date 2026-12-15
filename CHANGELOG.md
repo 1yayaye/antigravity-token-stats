@@ -2,6 +2,27 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
+## [Unreleased] - 2026-12-15
+
+### Added
+- **Weekly Cycle Per-Model Token Breakdown (`src/components/stats/QuotaHeroCard.tsx`, `src/services/pricing-service.ts`, `scripts/aggregate-stats.cjs`, `src/domain/stats.types.ts`, `src/utils/telemetry-format.ts`)**:
+  - Added collapsible per-pool model token breakdowns (`Model usage` / `模型用量`) under both the Gemini and Claude & GPT weekly quota cards, aligned with each pool's 7-day reset window and active account filter.
+  - Recorded normalized `modelTokens` per minute bucket in `activity.costTimeline` (while keeping `costTimeline` restricted to billed entries), extended `formatCompactTokens` to support `B` (billions), and cleared per-model cycle totals when official `usedFraction === 0`.
+- **Swarm & Subagent Hierarchy Rollup & Swarm Board I18n (`scripts/aggregate-stats.cjs`, `src/components/stats/SessionStatsCard.tsx`, `hosts/antigravity/scripts/loader.cjs`, `hosts/antigravity/src/i18n/zh-pack.ts`, `src/injection-contract.cjs`, `scripts/test-swarm-stats.cjs`)**:
+  - Rolled up Swarm coordinators, workers, and subagents (from `conversation_summaries.db` and `brain/<rootId>/.system_generated/swarm/members.json`) into `SessionSummary.swarm` (`SwarmRollupSummary` / `SwarmMemberSummary`, `PERSIST_CACHE_VERSION = 14`), with Team vs. Self scope switching and member drilldown in `SessionStatsCard`.
+  - Injected `zh-pack` into `plugin://swarm--swarm_board` subframes (`did-frame-finish-load`, `IPC_ACTION_SET_UI_LANG`, `WINDOW_FRAME_LANG`, `WINDOW_FRAME_I18N`), watched `members.json` updates, and propagated `pushSessionUpdate` to `swarmRootId || parentSessionId`.
+  - Added `scripts/test-swarm-stats.cjs` to `npm test`.
+- **Antigravity 2.39.0 – 2.41.1 UI Localization & Host Adaptation (`hosts/antigravity/src/i18n/antigravity-ui-dict.ts`, `hosts/antigravity/src/standalone.tsx`, `hosts/antigravity/scripts/loader.cjs`)**:
+  - Expanded `UI_EXACT_MAP` and `UI_DYNAMIC_RULES` with Remote Environment, Antigravity 2.39.0–2.41.1 UI additions (Tab Mute, Scroll/Prompt navigation, Banked Resets, AI Credit overages, Forked conversations, and Swarm UI).
+  - Added `/forked/<root>/<id>` route matching in `getCurrentConversationId()` and `loader.cjs` `broadcastStats()`, ignored `"conversation"` sentinel `data-cascade-id` values, prioritized `[data-testid="settings-nav-item-Models"]`, and added native `zh-CN` (`指令和工具`) / `zh-TW` (`指令與工具`, `剩餘`) Context Window popover matching for Antigravity 2.41.1's built-in `chrome.i18n` localization.
+  - Verified compatibility against Antigravity 2.41.1 (`app.asar` main/preload entrypoints, Settings split layout, quota/userStatus RPCs, and SQLite/transcript schemas).
+
+### Fixed
+- **Settings Host Panel Switching (`hosts/antigravity/src/standalone.tsx`, `src/index.css`)**:
+  - Replaced inline `style.display` mutations on sibling Settings panels with `[data-ag-stats-active="true"]` and an injected `<style id="antigravity-stats-host-rules">` element in `document.head`, preventing bundle CSS scoping from breaking transitions back to native Settings tabs.
+- **Swarm `pushSessionUpdate` Argument Guard (`hosts/antigravity/scripts/loader.cjs`)**:
+  - Validated `visited instanceof Set` in `pushSessionUpdate(sessionId, visited)` and replaced `ids.forEach(pushSessionUpdate)` with `for (const id of ids) pushSessionUpdate(id)` in `scheduleSessionPush` so array index arguments no longer trigger `visited.has is not a function`.
+
 ## [1.9.0] - 2026-12-04
 
 ### Added

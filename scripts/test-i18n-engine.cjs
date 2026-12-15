@@ -204,6 +204,13 @@ assert.strictEqual(
   '您已使用全部 5 小时配额，将在 4 小时 49 分钟 后完全刷新。'
 );
 assert.strictEqual(testTranslate('Plugin: chrome-devtools-plugin'), '插件：chrome-devtools-plugin');
+assert.strictEqual(testTranslate('Coordinator · 3 of 5 done'), '主协调器 · 已完成 3 / 5');
+assert.strictEqual(testTranslate('2 of 4 tasks done'), '已完成 2 / 4 项任务');
+assert.strictEqual(testTranslate('Waiting on @coordinator'), '等待 @coordinator');
+assert.strictEqual(testTranslate('Working for @coordinator'), '正在为 @coordinator 工作');
+assert.strictEqual(testTranslate('last seen 5m ago'), '上次活跃于 5 分钟前');
+assert.strictEqual(testTranslate('@worker-1 hit an error'), '@worker-1 发生错误');
+assert.strictEqual(testTranslate('No swarm in this conversation'), '当前对话暂无 Swarm');
 assert.strictEqual(testTranslate('Toggle Environment Selector'), null, 'Shortcuts page items must remain untranslated');
 assert.strictEqual(testTranslate('Keyboard shortcuts for quick navigation and control.'), null, 'Shortcuts page subtitle must remain English');
 assert.strictEqual(testTranslate('Search shortcuts'), null, 'Shortcuts search label must remain English');

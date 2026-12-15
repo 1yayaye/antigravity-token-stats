@@ -685,6 +685,13 @@ console.log('PASS: computeQuotaCycleMetrics accurately handles cycle reset bound
     const e2eMetrics = computeQuotaCycleMetrics(e2eStats, multiPoolQuota, testNowMs);
     assert.equal(e2eMetrics.pools.gemini.weeklyCostUsd, 5.00, 'Gemini pool sums 3.1 Pro ($1) + Carbon ($4)');
     assert.equal(e2eMetrics.pools.claude.weeklyCostUsd, 4.00, 'Claude pool tracks Claude Opus 5.5 ($4)');
+    assert.deepEqual(e2eMetrics.pools.gemini.weeklyModelTokens, [
+      { model: 'gemini-4-carbon', tokens: 1_000_000 },
+      { model: 'gemini-3.1-pro', tokens: 250_000 },
+    ], 'Gemini pool weeklyModelTokens aggregates billed models descending by tokens');
+    assert.deepEqual(e2eMetrics.pools.claude.weeklyModelTokens, [
+      { model: 'claude-opus-5-5', tokens: 1_000_000 },
+    ], 'Claude pool weeklyModelTokens aggregates billed models');
     console.log('PASS: End-to-end computeStats SQLite aggregation -> two-pool classification verified');
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
@@ -811,5 +818,124 @@ console.log('\n--- Testing Capped vs Total Monthly Cost Alignment ---');
   assert.equal(res.cappedMonthlyCostUsd, res.pools.gemini.monthlyCostUsd, 'cappedMonthlyCostUsd must exclude uncapped pools so ring fraction shares the denominator');
 }
 console.log('PASS: Capped monthly cost aligns ring numerator with known monthly cap');
+
+console.log('\n--- Testing Per-Pool Weekly Model Token Breakdown & K/M/B Formatting ---');
+{
+  const { formatCompactTokens } = require('../src/utils/telemetry-format');
+  assert.equal(formatCompactTokens(0), '0');
+  assert.equal(formatCompactTokens(850), '850');
+  assert.equal(formatCompactTokens(12_500), '12.5K');
+  assert.equal(formatCompactTokens(48_200_000), '48.2M');
+  assert.equal(formatCompactTokens(1_250_000_000), '1.3B');
+  assert.equal(formatCompactTokens(120_000_000_000), '120B');
+
+  const nowMs = Date.parse('2026-11-14T12:00:00Z');
+  const geminiResetMs = nowMs + 2 * 86400000;
+  const claudeResetMs = nowMs + 5 * 86400000;
+  const geminiCycleStartMs = geminiResetMs - 7 * 86400000;
+  const claudeCycleStartMs = claudeResetMs - 7 * 86400000;
+
+  const modelTokenStats = {
+    kpis: { lifetimeTokens: '2B', lifetimeTokensRaw: 2_000_000_000 },
+    activity: {
+      heatmap: [],
+      activeDaysCount: 10,
+      totalTasks: 10,
+      costTimelineCoverageStartMs: geminiCycleStartMs - 14 * 86400000,
+      costTimeline: [
+        // Gemini current cycle for acctA (two entries, should merge & sort descending)
+        {
+          ts: geminiCycleStartMs + 3600000,
+          costUsd: 10,
+          pool: 'gemini',
+          accountKey: 'acctA',
+          modelTokens: { 'gemini-4-neon': 1_100_000_000, 'gemini-3.8-flash': 25_000_000 },
+        },
+        {
+          ts: geminiCycleStartMs + 7200000,
+          costUsd: 5,
+          pool: 'gemini',
+          accountKey: 'acctA',
+          modelTokens: { 'gemini-4-neon': 150_000_000, 'gemini-4-carbon': 80_000_000 },
+        },
+        // Gemini previous cycle (must be excluded)
+        {
+          ts: geminiCycleStartMs - 86400000,
+          costUsd: 9,
+          pool: 'gemini',
+          accountKey: 'acctA',
+          modelTokens: { 'gemini-4-neon': 999_000_000 },
+        },
+        // Different account in Gemini cycle (must be excluded)
+        {
+          ts: geminiCycleStartMs + 3600000,
+          costUsd: 8,
+          pool: 'gemini',
+          accountKey: 'acctB',
+          modelTokens: { 'gemini-4-carbon': 500_000_000 },
+        },
+        // Claude current cycle: multiple billed models
+        {
+          ts: claudeCycleStartMs + 3600000,
+          costUsd: 12,
+          pool: 'claude',
+          accountKey: 'acctA',
+          modelTokens: { 'claude-opus-4-6': 42_000_000 },
+        },
+        {
+          ts: claudeCycleStartMs + 7200000,
+          costUsd: 3,
+          pool: 'claude',
+          accountKey: 'acctA',
+          modelTokens: { 'claude-sonnet-4-6': 8_500_000 },
+        },
+      ],
+    },
+    meta: { scannedConversations: 2, updatedAt: new Date(nowMs).toISOString(), hasStaleSessions: false },
+  };
+
+  const quota = {
+    accountKey: 'acctA',
+    capturedAt: new Date(nowMs).toISOString(),
+    weeklyGemini: {
+      displayName: 'Gemini',
+      bucketId: 'gemini-weekly',
+      remainingFraction: 0.5,
+      usedFraction: 0.5,
+      resetTime: new Date(geminiResetMs).toISOString(),
+    },
+    weeklyClaude: {
+      displayName: 'Claude',
+      bucketId: '3p-weekly',
+      remainingFraction: 0.7,
+      usedFraction: 0.3,
+      resetTime: new Date(claudeResetMs).toISOString(),
+    },
+  };
+
+  const res = computeQuotaCycleMetrics(modelTokenStats, quota, nowMs);
+  assert.deepEqual(res.pools.gemini.weeklyModelTokens, [
+    { model: 'gemini-4-neon', tokens: 1_250_000_000 },
+    { model: 'gemini-4-carbon', tokens: 80_000_000 },
+    { model: 'gemini-3.8-flash', tokens: 25_000_000 },
+  ]);
+  assert.equal(res.pools.gemini.weeklyTotalTokens, 1_355_000_000);
+  assert.deepEqual(res.pools.claude.weeklyModelTokens, [
+    { model: 'claude-opus-4-6', tokens: 42_000_000 },
+    { model: 'claude-sonnet-4-6', tokens: 8_500_000 },
+  ]);
+  assert.equal(res.pools.claude.weeklyTotalTokens, 50_500_000);
+  assert.equal(res.pools.claude.weeklyCostUsd, 15, 'Claude weeklyCostUsd sums all billed entries in cycle');
+
+  // Official 0% reading clears weeklyModelTokens as well
+  const zeroQuota = {
+    ...quota,
+    weeklyClaude: { ...quota.weeklyClaude, remainingFraction: 1, usedFraction: 0 },
+  };
+  const zeroRes = computeQuotaCycleMetrics(modelTokenStats, zeroQuota, nowMs);
+  assert.deepEqual(zeroRes.pools.claude.weeklyModelTokens, []);
+  assert.equal(zeroRes.pools.claude.weeklyTotalTokens, 0);
+}
+console.log('PASS: Per-pool weekly model token breakdown & K/M/B formatting verified');
 
 console.log('\nALL Subscription Pricing & Quota tests passed successfully!\n');

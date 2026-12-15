@@ -941,6 +941,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Update': '立即更新',
   'Update Anyway': '仍然更新',
   'Updating…': '正在更新…',
+  'Restart to Update': '重启以更新',
   'Default Workspace VCS': '默认工作区版本控制 (VCS)',
   'VCS used when creating a new workspace, including workspaces generated based off your initial prompt.': '创建新工作区（包括根据初始提示词生成的工作区）时使用的版本控制系统。',
   'Default Cog Repository': '默认 Cog 仓库',
@@ -1215,6 +1216,224 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Time Zone': '时区',
   'Refreshed credentials for all automations.': '已刷新全部自动化任务的凭据。',
   'Failed to refresh credentials': '刷新凭据失败',
+
+  // === Remote Environment (Network Secrets & Env Vars) ===
+  'Configure global network secrets and environment variables for your remote environments.': '为您的远程环境配置全局网络密钥和环境变量。',
+  'Network secrets': '网络密钥',
+  '+ Add secret': '+ 添加密钥',
+  'Add secret': '添加密钥',
+  'Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.': '不会暴露在运行环境内部，仅由代理在发往允许主机的请求中注入。',
+  'No global network secrets saved yet.': '尚未保存全局网络密钥。',
+  'Environment variables': '环境变量',
+  '+ Add variable': '+ 添加变量',
+  'Add variable': '添加变量',
+  'Available directly inside your environment. Code running in the environment can read these values.': '在运行环境内部直接可用，环境中运行的代码可以读取这些值。',
+  'No global environment variables saved yet.': '尚未保存全局环境变量。',
+  'Search settings': '搜索设置',
+  'Hide name and email': '隐藏姓名和邮箱',
+  'Hide your name, email, and profile photo from the greeting, settings, and feedback screens.': '在欢迎界面、设置和反馈页面中隐藏您的姓名、邮箱和头像。',
+
+  // === v2.39.0 Additions (Permissions, Updater, Context Window, Model Menu, Aux Pane) ===
+  'Run commands in sandbox; ask before sensitive operations.': '在沙盒中运行命令；在执行敏感操作前询问。',
+  'Downloading Update': '正在下载更新',
+  'Install Update': '安装更新',
+  'Installing Update': '正在安装更新',
+  'Compacted since the last response; counts update after the next one.': '自上次回复后已压缩上下文；计数将在下次回复后更新。',
+  'Refreshing...': '刷新中…',
+  'Seasonal touches': '节日氛围点缀',
+  'Small holiday details through Jan 1': '截止至 1 月 1 日的轻量节日小细节',
+  'Search or enter a URL': '搜索或输入网址',
+  'Open File': '打开文件',
+  'Files': '文件列表',
+  'Folder': '文件夹',
+  'Drive': '云端硬盘',
+  'Set up': '配置',
+  'Opens the New Conversation screen for this project': '打开该项目的「新建对话」界面',
+  'Edits the conversation title': '编辑对话标题',
+
+  // === Swarm & Subagent UI ===
+  'Collapse subagents': '收起 Subagent 列表',
+  'Expand subagents': '展开 Subagent 列表',
+  'Subagent worker': 'Subagent 工作节点',
+  'Subagent cleared': '已清除 Subagent 通知',
+  'Subagent needs approval': 'Subagent 需要审批',
+  'Subagent is blocked and needs your decision.': 'Subagent 已阻塞，需要您的决定。',
+  'Subagent stopped with an error before finishing.': 'Subagent 在完成前因错误停止。',
+  'This subagent was killed and can no longer be messaged.': '该 Subagent 已被终止，无法继续发送消息。',
+  'Waiting for subagent': '等待 Subagent 响应',
+  'Stop subagent': '停止该 Subagent',
+  'Invoked subagent': '已调用 Subagent',
+  'Subagent Conversation': 'Subagent 对话',
+  'Started during the subagent conversation': '在 Subagent 对话期间启动',
+  'Started during the subagent conversation. Show in subagent conversation': '在 Subagent 对话期间启动，在 Subagent 对话中查看',
+  'Started from the subagent conversation': '从 Subagent 对话中启动',
+  'Started from the subagent conversation. Show in subagent conversation': '从 Subagent 对话中启动，在 Subagent 对话中查看',
+  'Browser Subagent Viewer': '浏览器 Subagent 查看器',
+  'Coordinator goal': '协调器目标',
+  'Coordinator name': '协调器名称',
+  'What should this coordinator accomplish?': '希望此协调器完成什么目标？',
+  "Couldn't create the coordinator. Try again.": '无法创建协调器，请重试。',
+  'Retrying the coordinator start failed.': '重试启动协调器失败。',
+  'Writing the coordinator row failed.': '写入协调器记录失败。',
+  "Cannot continue a subagent's side question as a new conversation": '无法将 Subagent 的侧边提问延续为新对话',
+
+  // === Swarm Board Sidecar ===
+  "Looking for this conversation's swarm…": '正在查找当前对话的 Swarm…',
+  'No swarm in this conversation': '当前对话暂无 Swarm',
+  'Watching for a swarm': '正在监听 Swarm 启动',
+  'Updates automatically': '自动实时更新',
+  'Live': '实时',
+  'Board': '留言板',
+  'Members': '成员',
+  'Graph': '关系图',
+  'Raw': '原始数据',
+  'overview · from the narrator’s notes': '概览 · 来自叙事者笔记',
+  'Narrator’s page': '叙事者页面',
+  'Want this view different? Tell the coordinator.': '想调整这个视图？直接告诉协调器即可。',
+  'Open coordinator chat': '打开协调器对话',
+  'Search posts': '搜索帖子',
+  'Filters': '筛选条件',
+  'Filters (active)': '筛选条件（已启用）',
+  'From anyone': '不限发帖人',
+  'To anyone': '不限接收人',
+  'All channels': '全部频道',
+  'Follow': '自动跟随',
+  'Latest': '最新消息',
+  'Jump to start': '跳到开头',
+  'Previous post (←)': '上一条 (←)',
+  'Play / pause replay (space)': '播放 / 暂停回放 (空格)',
+  'Next post (→)': '下一条 (→)',
+  'Replay position': '回放进度',
+  'Show everything and follow live': '显示全部并实时跟随',
+  'Hive': '蜂巢视图',
+  'Hide inactive': '隐藏非活跃',
+  'Expand @all': '展开 @all',
+  'Even pacing': '均匀节奏',
+  'Real-time gaps': '真实时间间隔',
+  'Export GIF': '导出 GIF',
+  '@mention, width = count': '@提及，线宽表示次数',
+  'via @all': '通过 @all 广播',
+  'posted with no mention': '未 @ 他人的发言',
+  '@all posts, drawn by Expand @all': '@all 广播消息（开启“展开 @all”时绘制）',
+  'Right-click image to save, or open in a new tab.': '右键保存图片，或在新标签页打开。',
+  'Open in new tab': '在新标签页打开',
+  'Close preview': '关闭预览',
+  'Untitled swarm': '未命名 Swarm',
+  'Reconnecting': '重新连接中',
+  'Lost contact with the swarm sidecar; retrying': '与 Swarm Sidecar 连接断开，正在重试',
+  'Swarms started in this conversation appear here automatically, with their board,': '在此对话中启动的 Swarm 会自动显示在这里，包含留言板、',
+  'All workers': '全部 Worker',
+  'Filter by worker': '按 Worker 筛选',
+  'Fit the whole swarm': '适配整个 Swarm 视图',
+  'Compare with now': '与当前状态对比',
+  'Hide compare': '隐藏对比',
+  'Open full timeline': '打开完整时间线',
+  'Where each worker is, by thread': '各 Worker 当前所在线程进展',
+  'Latest action': '最新动态',
+  'In progress': '进行中',
+  'Planned next': '下一步计划',
+  'Needs you': '需要您介入',
+  'Not started': '未开始',
+  'Standing by': '待命',
+  'Resting': '休眠中',
+  'Retired': '已下线',
+  'Killed': '已终止',
+  'Waiting': '等待中',
+  'Blocked': '已阻塞',
+  'Stuck': '已卡住',
+  'Nothing blocked': '暂无阻塞项',
+  'Nothing needs you': '无需人工处理',
+  'Nothing planned': '暂无后续计划',
+  'Nothing running': '暂无运行中任务',
+  'Nothing stuck': '暂无卡住成员',
+  'Nothing waiting': '暂无等待中成员',
+  'Coordinator': '主协调器',
+  'The team': '团队成员',
+  'Goal': '目标',
+  'Progress': '进度',
+  'Threads': '线程',
+  'Zoom in': '放大视图',
+  'Zoom out': '缩小视图',
+  'Show less': '收起内容',
+  'Not on the roster': '不在成员名单中',
+  'Narrator view (AI-generated)': '叙事者视图（AI 生成）',
+  'Tasks done': '已完成任务',
+  'Message just sent': '刚发送消息',
+  'Waiting on': '正在等待',
+
+  // === v2.40.0 & v2.41.1 Additions (Tab Mute, Scroll Navigation, Banked Resets, Credits, Fork, Swarm Pill) ===
+  'Mute Tab': '将标签页静音',
+  'Unmute Tab': '取消标签页静音',
+  'Mute (m)': '静音 (m)',
+  'Unmute (m)': '取消静音 (m)',
+  'Muted': '已静音',
+  'Mute Antigravity': '将 Antigravity 静音',
+  'Unmute Antigravity': '取消 Antigravity 静音',
+  'Mute Voice Mic': '将语音麦克风静音',
+  'Mute Voice Speaker': '将语音扬声器静音',
+  'Scroll to Top': '滚动到顶部',
+  'Jump to Previous Prompt': '跳转到上一个提示',
+  'Jump to Next Prompt': '跳转到下一个提示',
+  'Scroll turns up': '向上滚动轮次',
+  'Scroll turns down': '向下滚动轮次',
+  'Show Thumbnail Sidebar': '显示缩略图边栏',
+  'Banked Resets': '储备重置',
+  'Banked resets vault': '储备重置保险柜',
+  'Banked resets cannot be used right now.': '当前无法使用储备重置。',
+  'Covered by Banked Resets': '适用储备重置',
+  'Use reset': '使用重置',
+  'Resetting...': '正在重置…',
+  'Reset Gemini usage': '重置 Gemini 用量',
+  'Resetting Gemini usage': '正在重置 Gemini 用量',
+  'Gemini quota reset': 'Gemini 配额重置',
+  'Gemini limits': 'Gemini 限额',
+  'Gemini quota restored to 100%!': 'Gemini 配额已恢复至 100%！',
+  'Gemini quota restored to 100%! Your banked reset was applied.': 'Gemini 配额已恢复至 100%！您的储备重置已应用。',
+  'Your banked reset was applied. You can continue your conversation immediately.': '您的储备重置已应用。您可以立即继续对话。',
+  'Use 1 banked reset?': '要使用 1 次储备重置吗？',
+  'You have a banked reset — use it now to restore 100%.': '您有储备重置，立即使用即可恢复至 100%。',
+  'Refill your Gemini limits to 100%. The soonest-expiring reset is used first.': '将您的 Gemini 用量限额恢复至 100%。系统会优先使用最快过期的重置。',
+  'Could not reset quota right now. Please try again in a moment.': '当前无法重置配额。请稍后重试。',
+  'To continue using this model now, enable AI Credit overages.': '如要立即继续使用此模型，请启用 AI 积分超额使用功能。',
+  'AI Credits are used when you\'ve exceeded your model quota.': '当您超出模型配额时，系统会使用 AI 积分。',
+  'Higher usage limits': '更高用量限额',
+  'Higher usage limits, billed through Google One': '更高用量限额，通过 Google One 结算',
+  'Your AI credits balance is too low to continue.': '您的 AI 积分余额不足，无法继续。',
+  'AI Credits Used to Generate Response': '已使用 AI 积分生成回答',
+  'Refresh quota and credits data': '刷新配额与 AI 积分数据',
+  'Limited usage at no cost': '用量有限，免费使用',
+  'Out of quota': '配额已用尽',
+  'Your quota for this model is running low.': '此模型的配额即将用尽。',
+  'No quota information available.': '暂无配额信息。',
+  'Context usage': '上下文用量',
+  'Open the Swarm UI': '打开 Swarm UI',
+  'Hide breakdown': '隐藏明细',
+  'Show in File Manager': '在文件管理器中显示',
+  'Hide from Sidebar': '从边栏隐藏',
+  'Hide from this list': '从列表中隐藏',
+  'Show in the list again': '再次在列表中显示',
+  'Reset to auto': '重置为自动',
+  'Reset All to Defaults': '全部重置为默认设置',
+  'Reset all shortcuts to defaults': '将所有快捷键重置为默认设置',
+  'Choose model': '选择模型（切换）',
+  'Select Model to Send Message': '选择模型以发送消息',
+  'Model selection': '模型选择',
+  'Model unavailable, retrying': '模型不可用，正在重试',
+  'Use each model\'s recommended thinking level. Turn off to choose thinking levels manually.': '使用各模型推荐的思考级别。关闭此选项即可手动选择思考级别。',
+  'Forked conversation ready': 'Fork 对话已就绪',
+  'Fork in Current Folder': '在当前文件夹中 Fork',
+  'Fork Environment Notice': 'Fork 环境通知',
+  'Creating the forked conversation...': '正在创建 Fork 对话…',
+  'Creating worktree for the forked conversation...': '正在为 Fork 对话创建 Worktree…',
+  'Creating git worktree for the forked conversation...': '正在为 Fork 对话创建 Git Worktree…',
+  'Creating workspace for the forked conversation...': '正在为 Fork 对话创建工作区…',
+  'Close split view and go to forked conversation': '关闭分屏视图并转到 Fork 后的对话',
+  'The conversation this was forked from is no longer available.': '作为此对话 Fork 来源的原对话已不再可用。',
+  'Started during the main conversation. Show in main conversation': '在主对话期间发起。在主对话中查看',
+  'Started from the main conversation. Show in main conversation': '从主对话发起。在主对话中查看',
+  'The models of this machine are still loading.': '此机器的模型仍在加载中。',
+  'Loading models...': '正在加载模型…',
+  'No Models Available': '暂无可用模型',
 };
 
 // Sentence-case view so variants like "New conversation" still translate.
@@ -1636,6 +1855,107 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
   {
     pattern: /^Resets in\s+(.+)$/i,
     replace: '距离刷新 $1'
+  },
+  // v2.39.0 Context Window button aria-labels
+  {
+    pattern: /^Context window (\d+(?:\.\d+)?)% full$/i,
+    replace: '上下文窗口已占用 $1%'
+  },
+  {
+    pattern: /^Context window about (\d+(?:\.\d+)?)% full, compacted since the last response$/i,
+    replace: '上下文窗口约已占用 $1%，自上次回复后已压缩'
+  },
+  // Swarm & Subagent dynamic status
+  {
+    pattern: /^Couldn't start the coordinator:\s*(.+)$/i,
+    replace: '无法启动协调器：$1'
+  },
+  {
+    pattern: /^@(.+?)\s+hit an error$/i,
+    replace: '@$1 发生错误'
+  },
+  {
+    pattern: /^@(.+?)\s+looks stuck$/i,
+    replace: '@$1 似乎卡住了'
+  },
+  {
+    pattern: /^@(.+?)\s+ran out of quota$/i,
+    replace: '@$1 配额已用尽'
+  },
+  {
+    pattern: /^Waiting on (@.+)$/i,
+    replace: '等待 $1'
+  },
+  {
+    pattern: /^Working for (@.+)$/i,
+    replace: '正在为 $1 工作'
+  },
+  {
+    pattern: /^(\d+)\s+of\s+(\d+)\s+tasks? done$/i,
+    replace: '已完成 $1 / $2 项任务'
+  },
+  {
+    pattern: /^(\d+)\s+of\s+(\d+)\s+done$/i,
+    replace: '已完成 $1 / $2'
+  },
+  {
+    pattern: /^Coordinator · (\d+)\s+of\s+(\d+)\s+done(.*)$/i,
+    replace: '主协调器 · 已完成 $1 / $2$3'
+  },
+  {
+    pattern: /^(\d+)\s+of\s+(\d+)$/i,
+    replace: '$1 / $2'
+  },
+  {
+    pattern: /^tasks?\s+done$/i,
+    replace: '项任务已完成'
+  },
+  {
+    pattern: /^(\d+)\s+posts?$/i,
+    replace: '$1 条帖子'
+  },
+  {
+    pattern: /^over\s+(\d+(?:\.\d+)?[smhd](?:\s+\d+[smhd])*)$/i,
+    replace: '· 耗时 $1'
+  },
+  {
+    pattern: /^(Coordinator|Worker|Subagent)\s*·\s*(Working|Waiting|Stopped|Killed|Idle|Resting)$/i,
+    replace: (_m, role, state) => {
+      const roleMap: Record<string, string> = {
+        coordinator: '主协调器',
+        worker: 'Worker',
+        subagent: 'Subagent',
+      };
+      const stateMap: Record<string, string> = {
+        working: '执行中',
+        waiting: '等待中',
+        stopped: '已停止',
+        killed: '已终止',
+        idle: '空闲',
+        resting: '休眠中',
+      };
+      return `${roleMap[role.toLowerCase()] || role} · ${stateMap[state.toLowerCase()] || state}`;
+    }
+  },
+  {
+    pattern: /^last seen (\d+)([mhd])\s+ago$/i,
+    replace: (_m, n, unit) =>
+      `上次活跃于 ${n} ${unit === 'm' ? '分钟' : unit === 'h' ? '小时' : '天'}前`
+  },
+  // v2.41.1 quota / tab mute dynamic rules
+  {
+    pattern: /^Out of quota\s*·\s*resets in\s+(.+)$/i,
+    replace: '配额已用尽 · 将在 $1 后重置'
+  },
+  {
+    pattern: /^(Mute|Unmute)\s+mic\s*\(([^)]+)\)$/i,
+    replace: (_m, action, shortcut) =>
+      `${action.toLowerCase() === 'mute' ? '将麦克风静音' : '取消麦克风静音'} (${shortcut})`
+  },
+  {
+    pattern: /^(Mute|Unmute)\s+Antigravity\s*\(([^)]+)\)$/i,
+    replace: (_m, action, shortcut) =>
+      `${action.toLowerCase() === 'mute' ? '将 Antigravity 静音' : '取消 Antigravity 静音'} (${shortcut})`
   }
 ];
 

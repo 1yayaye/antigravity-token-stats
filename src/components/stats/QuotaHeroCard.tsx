@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AggregatedStats } from '../../domain/stats.types';
 import { QuotaPoolId, SubscriptionTierId } from '../../domain/pricing.types';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { formatCompactTokens } from '../../utils/telemetry-format';
 import { useQuotaMetrics } from './useQuotaMetrics';
 
 const RING_SIZE = 60;
@@ -98,6 +99,14 @@ const WEEKLY_POOL_CONFIGS: WeeklyPoolRenderConfig[] = [
 export const QuotaHeroCard: React.FC<{ stats: AggregatedStats }> = ({ stats }) => {
   const { t } = useLanguage();
   const { liveQuota, selectedTier, detectedTier, isAutoSelected, setTier, resetToAuto, metrics, plan } = useQuotaMetrics(stats);
+  const [expandedPools, setExpandedPools] = useState<Record<QuotaPoolId, boolean>>({
+    gemini: false,
+    claude: false,
+  });
+
+  const togglePoolModels = (pool: QuotaPoolId) => {
+    setExpandedPools(prev => ({ ...prev, [pool]: !prev[pool] }));
+  };
 
   const visibleWeeklyPools = WEEKLY_POOL_CONFIGS.filter(cfg => Boolean(metrics.pools[cfg.pool].bucket));
 
@@ -194,30 +203,87 @@ export const QuotaHeroCard: React.FC<{ stats: AggregatedStats }> = ({ stats }) =
           const fraction = Math.min(1, Math.max(0, poolMetrics.usedFraction));
           const pct = Math.min(100, Math.round(fraction * 100));
           const title = t(cfg.titleKey);
+          const hasModels = poolMetrics.weeklyModelTokens.length > 0;
+          const isExpanded = hasModels && expandedPools[cfg.pool];
+          const panelId = `pool-models-panel-${cfg.pool}`;
           return (
-            <div key={cfg.pool} className="ring-col">
-              <RadialRing
-                fraction={fraction}
-                label={title}
-                gradientId={cfg.gradientId}
-                startColor={cfg.startColor}
-                endColor={cfg.endColor}
-                pctText={`${pct}%`}
-              />
-              <div className="ring-col-info">
-                <div className="ring-info-title-row">
-                  <span className="ring-col-title truncate">{title}</span>
-                </div>
-                <div className="ring-col-amount tabular-nums">
-                  <strong id={cfg.usedId}>
-                    {poolMetrics.weeklyCostUsd === null ? '—' : `$${poolMetrics.weeklyCostUsd.toFixed(2)}`}
-                  </strong>
-                  {' / '}
-                  <span className="text-muted-foreground" id={cfg.capId}>
-                    {poolMetrics.totalWeeklyCapUsd === null ? '~' : `~$${poolMetrics.totalWeeklyCapUsd.toFixed(2)}`}
-                  </span>
+            <div key={cfg.pool} className="ring-col ring-col-pool">
+              <div className="ring-col-main">
+                <RadialRing
+                  fraction={fraction}
+                  label={title}
+                  gradientId={cfg.gradientId}
+                  startColor={cfg.startColor}
+                  endColor={cfg.endColor}
+                  pctText={`${pct}%`}
+                />
+                <div className="ring-col-info">
+                  <div className="ring-info-title-row">
+                    <span className="ring-col-title truncate">{title}</span>
+                  </div>
+                  <div className="ring-col-amount tabular-nums">
+                    <strong id={cfg.usedId}>
+                      {poolMetrics.weeklyCostUsd === null ? '—' : `$${poolMetrics.weeklyCostUsd.toFixed(2)}`}
+                    </strong>
+                    {' / '}
+                    <span className="text-muted-foreground" id={cfg.capId}>
+                      {poolMetrics.totalWeeklyCapUsd === null ? '~' : `~$${poolMetrics.totalWeeklyCapUsd.toFixed(2)}`}
+                    </span>
+                  </div>
+                  {hasModels && (
+                    <button
+                      id={`pool-models-toggle-${cfg.pool}`}
+                      type="button"
+                      className="pool-models-toggle"
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      onClick={() => togglePoolModels(cfg.pool)}
+                    >
+                      <span className="tabular-nums">
+                        {t('weeklyModelTokens')} · {formatCompactTokens(poolMetrics.weeklyTotalTokens)}
+                      </span>
+                      <svg
+                        className={`pool-models-chevron${isExpanded ? ' is-open' : ''}`}
+                        width="10"
+                        height="10"
+                        viewBox="0 0 10 10"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M2.5 3.75L5 6.25L7.5 3.75"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
                 </div>
               </div>
+              {isExpanded && (
+                <div
+                  id={panelId}
+                  className="pool-model-list"
+                  role="region"
+                  aria-label={`${title} ${t('weeklyModelTokensAria')}`}
+                >
+                  {poolMetrics.weeklyModelTokens.map(entry => (
+                    <div key={entry.model} className="pool-model-row">
+                      <span className="pool-model-name truncate" title={entry.model}>
+                        {entry.model}
+                      </span>
+                      <span
+                        className="pool-model-tokens tabular-nums"
+                        title={`${entry.tokens.toLocaleString()} tokens`}
+                      >
+                        {formatCompactTokens(entry.tokens)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}

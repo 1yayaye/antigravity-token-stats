@@ -3,7 +3,7 @@
  * Non-invasive, high-performance, real-time DOM localization observer.
  */
 
-import { EVENT_LANGUAGE_CHANGED, WINDOW_ZH_PACK } from '../../../../src/injection-contract.cjs';
+import { EVENT_LANGUAGE_CHANGED, WINDOW_FRAME_LANG, WINDOW_ZH_PACK } from '../../../../src/injection-contract.cjs';
 import type { ZhLanguagePack } from '../../../../src/domain/stats.types';
 
 export type UILanguage = 'en' | 'zh';
@@ -60,8 +60,12 @@ export class AntigravityUITranslator {
 
   public detectSavedLanguage(): UILanguage {
     if (typeof window === 'undefined' || !getUiDict()) return 'en';
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'zh' || saved === 'en') return saved;
+    const frameLang = (window as unknown as Record<string, unknown>)[WINDOW_FRAME_LANG];
+    if (frameLang === 'zh' || frameLang === 'en') return frameLang;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved === 'zh' || saved === 'en') return saved;
+    } catch {}
     const navLang = navigator.language?.toLowerCase();
     if (navLang?.startsWith('zh')) return 'zh';
     return 'en';
@@ -76,7 +80,9 @@ export class AntigravityUITranslator {
     if (this.currentLang === effectiveLang && (effectiveLang === 'en' || this.observer)) return;
     this.currentLang = effectiveLang;
     if (typeof window !== 'undefined' && getUiDict()) {
-      localStorage.setItem(STORAGE_KEY, effectiveLang);
+      try {
+        localStorage.setItem(STORAGE_KEY, effectiveLang);
+      } catch {}
     }
     if (effectiveLang === 'zh') {
       this.start();
@@ -398,6 +404,11 @@ export class AntigravityUITranslator {
             mutation.target.childNodes.forEach((child) => {
               if (child.nodeType === Node.TEXT_NODE && child.previousSibling?.nodeType !== Node.TEXT_NODE) {
                 this.translateTextNode(child as Text);
+              }
+            });
+            mutation.addedNodes.forEach((node) => {
+              if (node.nodeType === Node.ELEMENT_NODE) {
+                this.translateSubtreeInner(node);
               }
             });
           } else {

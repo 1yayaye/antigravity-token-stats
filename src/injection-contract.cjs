@@ -31,6 +31,10 @@ module.exports = {
   EVENT_REQUEST_SYNC: 'antigravity:request-sync',
   IPC_ACTION_ACCOUNT_OBSERVE: 'account-observe',
   IPC_ACTION_SET_ACCOUNT_ALIAS: 'set-account-alias',
+  IPC_ACTION_SET_UI_LANG: 'set-ui-lang',
+
+  WINDOW_FRAME_LANG: '__ANTIGRAVITY_FRAME_LANG__',
+  WINDOW_FRAME_I18N: '__ANTIGRAVITY_FRAME_I18N__',
 
   EVENT_STATS_UPDATED: 'antigravity:stats-updated',
   EVENT_QUOTA_UPDATED: 'antigravity:quota-updated',

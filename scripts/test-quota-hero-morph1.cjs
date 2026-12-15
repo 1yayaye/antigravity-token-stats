@@ -257,4 +257,37 @@ assert(!enHtml.includes('本周配额已用'), 'EN must NOT leak the zh weekly t
 assert(!enHtml.includes('4周折算总容量'), 'EN must NOT leak the zh monthly capacity title');
 console.log('PASS: English rendering is fully dictionary-driven with no zh fallback leakage');
 
+// 10. Test: Per-pool weekly model token toggle renders collapsed by default with K/M/B totals
+const modelBreakdownStats = {
+  ...EMPTY_STATS,
+  kpis: { lifetimeTokens: '1.6B', lifetimeTokensRaw: 1_600_000_000 },
+  activity: {
+    ...EMPTY_STATS.activity,
+    costTimeline: [
+      {
+        ts: cycleStart + 3600000,
+        costUsd: 24,
+        pool: 'gemini',
+        modelTokens: { 'gemini-4-neon': 1_500_000_000 },
+      },
+      {
+        ts: cycleStart + 3600000,
+        costUsd: 12,
+        pool: 'claude',
+        modelTokens: { 'claude-opus-4-6': 45_000_000 },
+      },
+    ],
+  },
+};
+const breakdownHtml = renderCard(modelBreakdownStats, multiPoolLiveQuota, null, 'zh');
+assert(breakdownHtml.includes('id="pool-models-toggle-gemini"'), 'Gemini pool must render model usage toggle when modelTokens exist');
+assert(breakdownHtml.includes('id="pool-models-toggle-claude"'), 'Claude pool must render model usage toggle when modelTokens exist');
+assert(breakdownHtml.includes('aria-expanded="false"'), 'Pool model usage breakdown must be collapsed by default');
+assert(breakdownHtml.includes('模型用量 · 1.5B'), 'Gemini toggle must format billion-scale total with B unit');
+assert(breakdownHtml.includes('模型用量 · 45M'), 'Claude toggle must format million-scale total with M unit');
+assert(!breakdownHtml.includes('id="pool-models-panel-gemini"'), 'Collapsed Gemini breakdown panel must not render initially');
+assert(!breakdownHtml.includes('id="pool-models-panel-claude"'), 'Collapsed Claude breakdown panel must not render initially');
+assert(!normalHtml.includes('pool-models-toggle-gemini'), 'Pools without modelTokens must omit the toggle button');
+console.log('PASS: Per-pool model token breakdown renders collapsed by default with K/M/B units');
+
 console.log('\nALL QuotaHeroCard Morph 1 tests passed successfully!\n');

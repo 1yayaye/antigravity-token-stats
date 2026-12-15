@@ -243,7 +243,7 @@
 }
 .stats-view .view-dual-rings {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   flex-wrap: nowrap;
   gap: 10px;
@@ -255,6 +255,81 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
+}
+.stats-view .ring-col.ring-col-pool {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.stats-view .ring-col-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.stats-view .pool-models-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground, #9da0aa);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease;
+}
+.stats-view .pool-models-toggle:hover {
+  color: var(--foreground, #f4f4f6);
+}
+.stats-view.light .pool-models-toggle:hover {
+  color: var(--foreground, #111318);
+}
+.stats-view .pool-models-chevron {
+  flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+.stats-view .pool-models-chevron.is-open {
+  transform: rotate(180deg);
+}
+.stats-view .pool-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--card-border, var(--border, rgba(255, 255, 255, 0.08)));
+  background: rgba(255, 255, 255, 0.025);
+}
+.stats-view.light .pool-model-list {
+  border-color: var(--card-border, var(--border, rgba(0, 0, 0, 0.08)));
+  background: rgba(0, 0, 0, 0.025);
+}
+.stats-view .pool-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  min-width: 0;
+}
+.stats-view .pool-model-name {
+  color: var(--muted-foreground, #9da0aa);
+  min-width: 0;
+}
+.stats-view .pool-model-tokens {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--foreground, #f4f4f6);
+}
+.stats-view.light .pool-model-tokens {
+  color: var(--foreground, #111318);
 }
 .stats-view .ring-col.ring-col-summary .track-pill-badge {
   font-size: 10.5px;
@@ -322,7 +397,7 @@
 .stats-view .ring-vertical-divider {
   width: 1px;
   height: 44px;
-  margin: 0;
+  margin: 8px 0 0;
   background: var(--card-border, var(--border, rgba(255, 255, 255, 0.08)));
   flex-shrink: 0;
 }

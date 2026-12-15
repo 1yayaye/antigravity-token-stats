@@ -23,7 +23,8 @@ export function formatCompactTokens(tokens: number | null | undefined): string {
     candidate >= 100 ? String(Math.round(candidate)) : String(Math.round(candidate * 10) / 10);
   if (tokens < 1_000) return String(Math.round(tokens));
   if (tokens < 1_000_000) return `${scaled(tokens / 1_000)}K`;
-  return `${scaled(tokens / 1_000_000)}M`;
+  if (tokens < 1_000_000_000) return `${scaled(tokens / 1_000_000)}M`;
+  return `${scaled(tokens / 1_000_000_000)}B`;
 }
 
 // Keep tier steps and doubled-model rules aligned with scripts/aggregate-stats.cjs (resolveContextLimit).

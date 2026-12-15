@@ -1,7 +1,8 @@
 # Antigravity Token Stats — 跨环境测试与调试实操指南 (Testing & Debugging Guide)
 
 > **文档面向对象**：任何在全新机器、CI/CD 持续集成、或**未安装 / 不熟悉 Google Antigravity** 的环境中接手、调试、测试本项目的开发者或 AI 智能体。  
-> **核心原则**：零环境假设、全流程可复现、支持离线沙箱与真机环境无缝切换。
+> **核心原则**：零环境假设、全流程可复现、支持离线沙箱与真机环境无缝切换。  
+> **文档更新日期**：2026-12-12
 
 ---
 
@@ -72,7 +73,7 @@
 
 ### 分层 1：离线自动化单元与回归测试 (无需客户端)
 
-本测试层完全运行在 Node.js 内存与沙箱环境中，包含 25+ 项核心回归测试，执行耗时通常 `< 3 秒`。
+本测试层完全运行在 Node.js 内存与沙箱环境中，覆盖完整离线单元与回归测试套件（含 Protobuf 解码、持久化缓存、订阅定价、账号归属、上下文指标、Swarm 汇总、进程代理、更新检查、实时额度、DOM 注入修复及 IDE 宿主测试），执行耗时通常 `< 5 秒`。
 
 ```powershell
 # 运行全套离线自动化测试
@@ -149,10 +150,9 @@ npm run build:bundle
 > [!IMPORTANT]
 > 执行打补丁前**必须完全退出 Antigravity 客户端**，否则 Windows 会因为可执行程序占用 `app.asar` 而抛出 `EBUSY: resource busy or locked` 错误。
 
-#### 步骤 3：打入原生补丁并创建快捷方式
+#### 步骤 3：打入原生补丁
 ```powershell
 npm run patch
-npm run setup:shortcut
 ```
 该命令会自动将原厂 `app.asar` 备份为 `app.asar.backup`。
 
@@ -160,23 +160,18 @@ npm run setup:shortcut
 ```powershell
 npm run launch
 ```
-唤出看板的三种方式：
-- **快捷键**：按键盘 **`Alt+T`**（Mac 上为 `⌥T`）。
+唤出看板的方式：
 - **设置菜单**：点击客户端左下角 **Settings (设置)** -> 进入新增的 **Usage Stats** 导航页。
-- **右上角 Toast**：启动时自动弹出的轻量毛玻璃通知。
 
 #### 步骤 5：使用 DevTools 进行控制台排查
 在 Antigravity 客户端窗口中按 **`Ctrl+Shift+I`**（或 `F12`）打开 DevTools：
 1. 在 **Console** 面板的过滤器中输入 `[TokenStats]`，可查阅生命周期与数据同步日志。
 2. 可直接在控制台执行以下调试 API：
    ```javascript
-   // 1. 打开统计模态窗口
-   window.AntigravityStats.openModal();
-
-   // 2. 触发即时增量扫描与重新同步
+   // 1. 触发即时增量扫描与重新同步
    window.__ANTIGRAVITY_REQUEST_SYNC__();
 
-   // 3. 打印当前内存中的完整聚合数据对象
+   // 2. 打印当前内存中的完整聚合数据对象
    console.log(window.__ANTIGRAVITY_STATS__);
    ```
 

@@ -365,7 +365,9 @@ function encodeFieldVarint(fieldNum, value) {
     const viewport = createMockElement('div');
     const panelsContainer = createMockElement('div');
     const hostPanelModels = createMockElement('div');
+    hostPanelModels.style.display = '';
     const hostPanelEditor = createMockElement('div');
+    hostPanelEditor.style.display = 'none';
     panelsContainer.appendChild(hostPanelModels);
     panelsContainer.appendChild(hostPanelEditor);
     viewport.appendChild(panelsContainer);
@@ -454,14 +456,22 @@ function encodeFieldVarint(fieldNum, value) {
     const statsContainer = global.document.getElementById('antigravity-stats-settings-content');
     assert.ok(statsContainer, 'Clicking Usage Stats must mount stats container');
     assert.strictEqual(statsContainer.parentElement, panelsContainer, 'Stats container must mount inside panelsContainer');
-    assert.strictEqual(hostPanelModels.style.display, 'none', 'Sibling host panel 1 must be hidden when Usage Stats is open');
-    assert.strictEqual(hostPanelEditor.style.display, 'none', 'Sibling host panel 2 must be hidden when Usage Stats is open');
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), 'true', 'panelsContainer must mark data-ag-stats-active while Usage Stats is open');
+    assert.strictEqual(hostPanelModels.style.display, '', 'Active host panel inline display must not be clobbered');
+    assert.strictEqual(hostPanelEditor.style.display, 'none', 'Inactive host panel inline display must remain none');
 
     modelsBtn.trigger('click');
     assert.strictEqual(statsContainer.style.display, 'none', 'Clicking Models must hide Usage Stats container');
-    assert.strictEqual(hostPanelModels.style.display, '', 'Clicking Models must restore sibling host panel 1 display');
-    assert.strictEqual(hostPanelEditor.style.display, '', 'Clicking Models must restore sibling host panel 2 display');
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), null, 'Clicking Models must clear data-ag-stats-active on panelsContainer');
+    assert.strictEqual(hostPanelModels.style.display, '', 'Clicking Models must preserve active host panel display');
+    assert.strictEqual(hostPanelEditor.style.display, 'none', 'Clicking Models must NOT unhide inactive host panels');
     assert.strictEqual(rightContentPanel.style.display, '', 'Clicking Models must keep rightContentPanel visible');
+
+    const hostStyleEl = global.document.getElementById('antigravity-stats-host-rules');
+    assert.ok(
+      hostStyleEl && hostStyleEl.textContent.includes('[data-ag-stats-active="true"] > :not(#antigravity-stats-settings-content)'),
+      'standalone.tsx must inject an unscoped <style> rule into document.head to hide sibling host panels'
+    );
 
     console.log('PASS: standalone.tsx restores sibling host panels when switching back from Usage Stats');
   } finally {
@@ -896,5 +906,171 @@ function encodeFieldVarint(fieldNum, value) {
     require.cache[pathsPath].exports = origPaths;
     delete require.cache[unpatchPath];
     try { fs.rmSync(tmpRes, { recursive: true, force: true }); } catch {}
+  }
+}
+
+// 22. Antigravity 2.41.1 native zh-CN/zh-TW Context Window labels and "conversation" sentinel guard
+{
+  const savedWindow = global.window;
+  const savedDocument = global.document;
+  const savedMutationObserver = global.MutationObserver;
+  const savedLocalStorage = global.localStorage;
+  const savedNavigator = global.navigator;
+  const savedCssHook = require.extensions['.css'];
+
+  const createDomNode = (tag, text = '') => {
+    const attrs = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      parentElement: null,
+      textContent: text,
+      style: {},
+      setAttribute(name, val) { attrs.set(name, String(val)); },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+      hasAttribute(name) { return attrs.has(name); },
+      appendChild(child) {
+        child.parentElement = this;
+        this.children.push(child);
+        return child;
+      },
+      after(sibling) {
+        if (!this.parentElement) return;
+        const idx = this.parentElement.children.indexOf(this);
+        sibling.parentElement = this.parentElement;
+        this.parentElement.children.splice(idx + 1, 0, sibling);
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      cloneNode(deep) {
+        const clone = createDomNode(this.tagName, this.textContent);
+        for (const [k, v] of attrs.entries()) clone.setAttribute(k, v);
+        if (deep) {
+          for (const child of this.children) clone.appendChild(child.cloneNode(true));
+        }
+        return clone;
+      },
+      querySelectorAll(selector) {
+        const parts = selector.split(',').map((s) => s.trim());
+        const out = [];
+        const walk = (el) => {
+          for (const c of el.children) {
+            const matched = parts.some((p) => {
+              const attrMatch = p.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+              if (attrMatch) return c.getAttribute(attrMatch[1]) === attrMatch[2];
+              return c.tagName.toLowerCase() === p.toLowerCase();
+            });
+            if (matched) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(selector) {
+        return this.querySelectorAll(selector)[0] || null;
+      },
+      remove() {
+        if (!this.parentElement) return;
+        const idx = this.parentElement.children.indexOf(this);
+        if (idx >= 0) this.parentElement.children.splice(idx, 1);
+        this.parentElement = null;
+      },
+    };
+    return node;
+  };
+
+  try {
+    delete global.window;
+    require.extensions['.css'] = () => {};
+
+    const body = createDomNode('body');
+    const dlZhCn = createDomNode('dl');
+    dlZhCn.appendChild(createDomNode('span', ''));
+    dlZhCn.appendChild(createDomNode('dt', '指令和工具'));
+    dlZhCn.appendChild(createDomNode('dd', '30K'));
+    dlZhCn.appendChild(createDomNode('span', ''));
+    dlZhCn.appendChild(createDomNode('dt', '对话'));
+    dlZhCn.appendChild(createDomNode('dd', '50K'));
+    dlZhCn.appendChild(createDomNode('span', ''));
+    dlZhCn.appendChild(createDomNode('dt', '可用'));
+    dlZhCn.appendChild(createDomNode('dd', '432K'));
+    body.appendChild(dlZhCn);
+
+    const dlZhTw = createDomNode('dl');
+    dlZhTw.appendChild(createDomNode('span', ''));
+    dlZhTw.appendChild(createDomNode('dt', '指令與工具'));
+    dlZhTw.appendChild(createDomNode('dd', '30K'));
+    dlZhTw.appendChild(createDomNode('span', ''));
+    dlZhTw.appendChild(createDomNode('dt', '剩餘'));
+    dlZhTw.appendChild(createDomNode('dd', '432K'));
+    body.appendChild(dlZhTw);
+
+    const sentinelView = createDomNode('div');
+    sentinelView.setAttribute('data-testid', 'conversation-view');
+    sentinelView.setAttribute('data-cascade-id', 'conversation');
+
+    global.MutationObserver = class { observe() {} disconnect() {} };
+    global.localStorage = { getItem: () => null, setItem: () => {} };
+    global.navigator = { language: 'zh-CN' };
+    global.document = {
+      body,
+      documentElement: createDomNode('html'),
+      head: createDomNode('head'),
+      getElementById: () => null,
+      querySelector: (sel) => (sel === '[data-testid="conversation-view"][data-cascade-id]' ? sentinelView : null),
+      querySelectorAll: () => [],
+      createElement: (tag) => createDomNode(tag),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const standaloneMod = loadTsModule(path.join(repoRoot, 'hosts', 'antigravity', 'src', 'standalone.tsx'), {
+      '../../../src/index.css': {},
+      './i18n/antigravity-ui-i18n': {
+        antigravityI18n: { start: () => {}, getLanguage: () => 'zh', setLanguage: () => {} },
+      },
+      './quota': { startQuotaUpdates: () => () => {} },
+      '../../../src/components/stats/StatsView': { StatsView: () => null },
+      '../../../src/services/stats-service': { detectAntigravityTheme: () => 'dark', syncThemeToElement: () => {} },
+      'react': { StrictMode: 'StrictMode', createElement: () => ({}) },
+      'react-dom/client': { createRoot: () => ({ render: () => {}, unmount: () => {} }) },
+    });
+
+    global.window = {
+      location: { pathname: '/' },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+      __ANTIGRAVITY_STATS__: {
+        sessions: {
+          conversation: { telemetry: { token: { cacheHitRatePct: 12 } } },
+        },
+      },
+    };
+
+    const ok = standaloneMod.injectNativeContextCacheHitRow();
+    assert.strictEqual(ok, true, 'Must inject cache hit row under v2.41.1 native zh-CN and zh-TW Context Window labels');
+    assert.strictEqual(dlZhCn.children.length, 12, 'Grid dl for zh-CN must append 3 cells (dot, dt, dd)');
+    assert.strictEqual(dlZhTw.children.length, 9, 'Grid dl for zh-TW must append 3 cells (dot, dt, dd)');
+    assert.strictEqual(
+      dlZhCn.querySelector('[data-ag-cache-hit-value="true"]').textContent,
+      '--',
+      'Sentinel data-cascade-id="conversation" must be ignored instead of matching a bogus "conversation" session'
+    );
+    console.log('PASS: v2.41.1 native zh-CN/zh-TW Context Window labels and conversation sentinel guard verified');
+  } finally {
+    if (savedWindow === undefined) delete global.window; else global.window = savedWindow;
+    if (savedDocument === undefined) delete global.document; else global.document = savedDocument;
+    if (savedMutationObserver === undefined) delete global.MutationObserver; else global.MutationObserver = savedMutationObserver;
+    if (savedLocalStorage === undefined) delete global.localStorage; else global.localStorage = savedLocalStorage;
+    if (savedNavigator === undefined) delete global.navigator; else global.navigator = savedNavigator;
+    if (savedCssHook === undefined) delete require.extensions['.css']; else require.extensions['.css'] = savedCssHook;
   }
 }

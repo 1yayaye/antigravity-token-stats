@@ -12,6 +12,7 @@ import {
   EVENT_LANGUAGE_CHANGED,
   EVENT_REQUEST_SYNC,
   EVENT_STATS_UPDATED,
+  IPC_ACTION_SET_UI_LANG,
   IPC_REQUEST_SYNC,
   WINDOW_SYNC_BRIDGE,
 } from '../../../src/injection-contract.cjs';
@@ -87,7 +88,24 @@ export function unmountStats() {
 export function getCurrentConversationId(): string | null {
   if (typeof window === 'undefined' || !window.location?.pathname) return null;
   const match = window.location.pathname.match(/\/c\/([a-zA-Z0-9_-]+)/);
-  return match ? match[1] : null;
+  if (match) return match[1];
+  const forkMatch = window.location.pathname.match(/\/forked\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_-]+)/);
+  return forkMatch ? forkMatch[1] : null;
+}
+
+function syncUiLangToHost(lang: 'en' | 'zh'): void {
+  if (typeof window === 'undefined') return;
+  const syncBridge = (window as unknown as Record<string, Window['__ANTIGRAVITY_SYNC_BRIDGE__']>)[WINDOW_SYNC_BRIDGE];
+  if (syncBridge && typeof syncBridge.requestSync === 'function') {
+    syncBridge.requestSync({ action: IPC_ACTION_SET_UI_LANG, lang }).catch(() => {});
+    return;
+  }
+  if (typeof window.require === 'function') {
+    try {
+      const electron = window.require('electron');
+      electron?.ipcRenderer?.invoke?.(IPC_REQUEST_SYNC, { action: IPC_ACTION_SET_UI_LANG, lang })?.catch(() => {});
+    } catch {}
+  }
 }
 
 const lastSyncRequestBySession = new Map<string, number>();
@@ -126,17 +144,20 @@ if (typeof window !== 'undefined') {
   window.__ANTIGRAVITY_REQUEST_SYNC__ = (sessionId?: string | null) => requestDataSync(sessionId);
 }
 
-const CONTEXT_INSTRUCTIONS_LABELS = new Set(['Instructions and tools', '指令与工具']);
-const CONTEXT_FREE_LABELS = new Set(['Free', '可用', '剩余空间']);
+const CONTEXT_INSTRUCTIONS_LABELS = new Set(['Instructions and tools', '指令与工具', '指令和工具', '指令與工具']);
+const CONTEXT_FREE_LABELS = new Set(['Free', '可用', '剩余空间', '剩餘']);
 const NATIVE_CACHE_ROW_ATTR = 'data-ag-cache-hit-row';
 
 function resolveActiveSessionId(): string | null {
   const routeId = getCurrentConversationId();
   if (routeId) return routeId;
   if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-    const cascadeEl = document.querySelector('[data-cascade-id]');
+    const viewEl = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+    const viewId = viewEl?.getAttribute('data-cascade-id')?.trim();
+    if (viewId && viewId !== 'conversation') return viewId;
+    const cascadeEl = document.querySelector('[data-cascade-id]:not([data-testid="conversation-row-sidebar"])');
     const cascadeId = cascadeEl?.getAttribute('data-cascade-id')?.trim();
-    if (cascadeId) return cascadeId;
+    if (cascadeId && cascadeId !== 'conversation') return cascadeId;
   }
   return null;
 }
@@ -401,8 +422,25 @@ export function checkConversationRoute() {
 // pruned on each scan so closed modals do not accumulate.
 const navRestoreListeners = new Map<Element, () => void>();
 
+const HOST_PANEL_HIDE_STYLE_ID = 'antigravity-stats-host-rules';
+const HOST_PANEL_HIDE_CSS = '[data-ag-stats-active="true"] > :not(#antigravity-stats-settings-content) { display: none !important; }';
+
+function ensureHostPanelHideStyle(): void {
+  if (typeof document === 'undefined' || !document.head) return;
+  let styleEl = document.getElementById(HOST_PANEL_HIDE_STYLE_ID) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = HOST_PANEL_HIDE_STYLE_ID;
+    document.head.appendChild(styleEl);
+  }
+  if (styleEl.textContent !== HOST_PANEL_HIDE_CSS) {
+    styleEl.textContent = HOST_PANEL_HIDE_CSS;
+  }
+}
+
 // Auto-injection DOM observer for Antigravity 2.0 Settings Modal & native Context Window popover
 export function initAntigravitySettingsInjector() {
+  ensureHostPanelHideStyle();
   if (window.__ANTIGRAVITY_OBSERVER__) {
     window.__ANTIGRAVITY_OBSERVER__.disconnect();
     window.__ANTIGRAVITY_OBSERVER__ = null;
@@ -419,6 +457,7 @@ export function initAntigravitySettingsInjector() {
 
   // Clean up any stale containers from prior injections (including retired statusbar nodes)
   document.querySelectorAll(`#antigravity-stats-nav-btn, #antigravity-stats-sidebar-btn, #antigravity-stats-content, #antigravity-stats-settings-content, #antigravity-stats-modal-overlay, #antigravity-stats-toast, #antigravity-context-usage-pill, #${CONTAINER_STATUSBAR_ID}, [data-ag-statusbar="true"], #${CONTAINER_POPOVER_ID}, [${NATIVE_CACHE_ROW_ATTR}="true"]`).forEach(el => el.remove());
+  document.querySelectorAll('[data-ag-stats-active="true"]').forEach(el => el.removeAttribute('data-ag-stats-active'));
 
   const scanAndInject = () => {
     for (const btn of navRestoreListeners.keys()) {
@@ -429,6 +468,7 @@ export function initAntigravitySettingsInjector() {
     const modal = document.querySelector('.settings-modal-container') as HTMLElement | null;
     if (modal) {
       const modelsBtn = Array.from(modal.querySelectorAll('button')).find((b) => {
+        if (b.getAttribute('data-testid') === 'settings-nav-item-Models') return true;
         const text = (b.innerText || '').trim();
         return text === 'Models' || text === '模型' || text === '模型配置';
       });
@@ -508,14 +548,10 @@ export function initAntigravitySettingsInjector() {
             const panelsContainer = (viewport?.firstElementChild || rightContentPanel.querySelector('.grow.w-full')) as HTMLElement | null;
 
             if (panelsContainer) {
-              // Primary path: reuse official ScrollArea & Viewport
+              // Primary path: reuse official ScrollArea & Viewport.
+              // Hide sibling host panels via a container attribute + CSS rule so we never clobber React-managed inline display styles.
               rightContentPanel.style.display = '';
-
-              Array.from(panelsContainer.children).forEach((child) => {
-                if (child.id !== 'antigravity-stats-settings-content') {
-                  (child as HTMLElement).style.display = 'none';
-                }
-              });
+              panelsContainer.setAttribute('data-ag-stats-active', 'true');
 
               let statsContainer = document.getElementById('antigravity-stats-settings-content');
               if (!statsContainer) {
@@ -569,11 +605,7 @@ export function initAntigravitySettingsInjector() {
               statsContainer.style.display = 'none';
               unmountStats();
               if (hostPanelsParent && hostPanelsParent !== splitContainer) {
-                Array.from(hostPanelsParent.children).forEach((child) => {
-                  if (child.id !== 'antigravity-stats-settings-content') {
-                    (child as HTMLElement).style.display = '';
-                  }
-                });
+                hostPanelsParent.removeAttribute('data-ag-stats-active');
               }
             }
             if (rightContentPanel) {
@@ -614,6 +646,7 @@ export function initAntigravitySettingsInjector() {
     if (detail?.lang && antigravityI18n.getLanguage() !== detail.lang) {
       antigravityI18n.setLanguage(detail.lang as 'en' | 'zh');
     }
+    syncUiLangToHost(antigravityI18n.getLanguage());
     injectNativeContextCacheHitRow();
   };
   const onFocus: EventListener = () => {
@@ -640,7 +673,9 @@ export function initAntigravitySettingsInjector() {
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'] });
 
   // Start UI translation if Chinese is selected
-  if (antigravityI18n.getLanguage() === 'zh') {
+  const initialLang = antigravityI18n.getLanguage();
+  syncUiLangToHost(initialLang);
+  if (initialLang === 'zh') {
     antigravityI18n.start();
   }
 

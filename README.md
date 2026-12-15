@@ -10,9 +10,11 @@ Seamlessly integrated into the UI (**Settings → Usage Stats**) via native app.
 
 ### Features
 
-- **Subscription Quota & Value**: Live tracking of weekly/monthly quota usage, reset countdowns, and subscription capacity evaluated at official Google API rates.
+- **Subscription Quota & Value**: Live tracking of weekly/monthly quota usage, reset countdowns, collapsible per-model weekly token usage, multi-account scope attribution, and subscription capacity evaluated at official Google API rates.
+- **Session & Swarm Telemetry**: Per-session rounds, steps, model/tool durations, TTFT, output speed (TPS), Swarm/subagent hierarchy rollup, and native Context Window cache hit rate integration.
 - **Exact Breakdown**: Granular stats for Input, Cache Read, Thinking, and Output tokens.
 - **Activity Heatmap**: GitHub-style daily calendar with single-day drilldown and streaks.
+- **Optional Chinese UI Pack**: Translates Antigravity Desktop UI (including Swarm Board subframes) when enabled in the installer.
 - **Local Process Proxy**: Integrated local socket proxy forwarding for Desktop and IDE. Directs traffic to local SOCKS5/HTTP without administrator rights or global TUN mode.
 - **Native Integration & One-Command Rollback**: Programmatically patched into `app.asar` with automatic factory backup and clean rollback (`npm run unpatch`).
 - **Local & Private**: Read-only access to `%USERPROFILE%\.gemini\antigravity`. Zero network telemetry.
