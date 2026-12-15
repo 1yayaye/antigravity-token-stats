@@ -2,7 +2,7 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
-## [Unreleased] - 2026-12-15
+## [1.10.0] - 2026-12-15
 
 ### Added
 - **Weekly Cycle Per-Model Token Breakdown (`src/components/stats/QuotaHeroCard.tsx`, `src/services/pricing-service.ts`, `scripts/aggregate-stats.cjs`, `src/domain/stats.types.ts`, `src/utils/telemetry-format.ts`)**:
@@ -16,12 +16,17 @@ All notable changes to Antigravity Token Stats will be documented in this file.
   - Expanded `UI_EXACT_MAP` and `UI_DYNAMIC_RULES` with Remote Environment, Antigravity 2.39.0–2.41.1 UI additions (Tab Mute, Scroll/Prompt navigation, Banked Resets, AI Credit overages, Forked conversations, and Swarm UI).
   - Added `/forked/<root>/<id>` route matching in `getCurrentConversationId()` and `loader.cjs` `broadcastStats()`, ignored `"conversation"` sentinel `data-cascade-id` values, prioritized `[data-testid="settings-nav-item-Models"]`, and added native `zh-CN` (`指令和工具`) / `zh-TW` (`指令與工具`, `剩餘`) Context Window popover matching for Antigravity 2.41.1's built-in `chrome.i18n` localization.
   - Verified compatibility against Antigravity 2.41.1 (`app.asar` main/preload entrypoints, Settings split layout, quota/userStatus RPCs, and SQLite/transcript schemas).
+- **Bilingual Update Dialog (`hosts/antigravity/scripts/update-checker.cjs`, `scripts/test-update-checker.cjs`)**:
+  - Added `selectLocalizedReleaseNotes()` to display the matching Chinese/English section of bilingual GitHub release notes based on system locale, and added an in-dialog `EN / 中文` switcher (`antitoken-action://toggle-lang`) while preserving `javascript: false` sandbox isolation.
 
 ### Fixed
 - **Settings Host Panel Switching (`hosts/antigravity/src/standalone.tsx`, `src/index.css`)**:
   - Replaced inline `style.display` mutations on sibling Settings panels with `[data-ag-stats-active="true"]` and an injected `<style id="antigravity-stats-host-rules">` element in `document.head`, preventing bundle CSS scoping from breaking transitions back to native Settings tabs.
 - **Swarm `pushSessionUpdate` Argument Guard (`hosts/antigravity/scripts/loader.cjs`)**:
   - Validated `visited instanceof Set` in `pushSessionUpdate(sessionId, visited)` and replaced `ids.forEach(pushSessionUpdate)` with `for (const id of ids) pushSessionUpdate(id)` in `scheduleSessionPush` so array index arguments no longer trigger `visited.has is not a function`.
+
+### Release Notes (补充说明)
+- **Scope**: Release asset `antigravity-token-stats-v1.10.0-setup.exe` targets **Antigravity Desktop only** (IDE extension continues to build and install independently).
 
 ## [1.9.0] - 2026-12-04
 

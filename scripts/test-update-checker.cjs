@@ -489,3 +489,64 @@ test('release workflow accepts only a tag matching package.json', () => {
     cwd: root, env: { ...process.env, GITHUB_REF_NAME: 'v0.0.0' }, stdio: 'pipe',
   }), /Release tag must equal/);
 });
+
+test('selectLocalizedReleaseNotes extracts matching language section and falls back cleanly', () => {
+  const h = harness();
+  const { selectLocalizedReleaseNotes } = h.exports;
+
+  const headingBody = [
+    '## English',
+    '### Highlights',
+    '- Added **Swarm** rollup',
+    '',
+    '---',
+    '',
+    '## 中文说明',
+    '### 更新亮点',
+    '- 新增 **Swarm** 汇总',
+  ].join('\n');
+
+  assert.match(selectLocalizedReleaseNotes(headingBody, true), /更新亮点/);
+  assert.doesNotMatch(selectLocalizedReleaseNotes(headingBody, true), /Highlights/);
+  assert.match(selectLocalizedReleaseNotes(headingBody, false), /Highlights/);
+  assert.doesNotMatch(selectLocalizedReleaseNotes(headingBody, false), /更新亮点/);
+
+  const tagBody = '<!-- en -->\n### EN Notes\n- Item A\n<!-- /en -->\n<!-- zh -->\n### 中文更新\n- 条目 A\n<!-- /zh -->';
+  assert.match(selectLocalizedReleaseNotes(tagBody, true), /中文更新/);
+  assert.doesNotMatch(selectLocalizedReleaseNotes(tagBody, true), /EN Notes/);
+  assert.match(selectLocalizedReleaseNotes(tagBody, false), /EN Notes/);
+  assert.doesNotMatch(selectLocalizedReleaseNotes(tagBody, false), /中文更新/);
+
+  const monolingual = '### Highlights\n- Only English';
+  assert.equal(selectLocalizedReleaseNotes(monolingual, true), monolingual);
+});
+
+test('BrowserWindow toggles language via antitoken-action://toggle-lang without closing or opening URLs', async () => {
+  const h = harness({ useBrowserWindow: true });
+  h.languages = ['zh-CN'];
+  h.autoRespondWindow = false;
+  h.release = release('v1.10.0', '## English\n### Highlights\n- English note\n\n## 中文说明\n### 更新内容\n- 中文说明');
+  h.start();
+  const pending = h.fire(10_000);
+  await new Promise(setImmediate);
+
+  assert.equal(h.windows.length, 1);
+  const win = h.windows[0];
+  assert.match(win.html, /发现新版本 v1\.10\.0/);
+  assert.match(win.html, /中文说明/);
+  assert.doesNotMatch(win.html, /English note/);
+  assert.match(win.html, /href="antitoken-action:\/\/toggle-lang"[^>]*>EN</);
+
+  win.webContents.emit('will-navigate', { preventDefault() {} }, 'antitoken-action://toggle-lang');
+  await new Promise(setImmediate);
+  assert.equal(win.destroyed, false);
+  assert.equal(h.downloads.length, 0);
+  assert.match(win.html, /New version v1\.10\.0 available/);
+  assert.match(win.html, /English note/);
+  assert.doesNotMatch(win.html, /中文说明/);
+  assert.match(win.html, /href="antitoken-action:\/\/toggle-lang"[^>]*>中文</);
+
+  win.webContents.emit('will-navigate', { preventDefault() {} }, 'antitoken-action://later');
+  await pending;
+  assert.equal(win.destroyed, true);
+});

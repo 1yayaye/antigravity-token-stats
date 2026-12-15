@@ -26,8 +26,46 @@ function formatInlineMarkdown(escapedLine) {
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
 }
 
+function extractTagSection(raw, tag) {
+  const match = new RegExp(`<!--\\s*${tag}\\s*-->([\\s\\S]*?)<!--\\s*/${tag}\\s*-->`, 'i').exec(raw);
+  return match ? match[1].trim() : '';
+}
+
+function extractHeadingSections(raw) {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  let active = null;
+  const buckets = { en: [], zh: [] };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#{1,3}\s*(English|EN)\s*$/i.test(trimmed)) {
+      active = 'en';
+      continue;
+    }
+    if (/^#{1,3}\s*(中文(?:说明)?|简体中文|ZH(?:-CN)?)\s*$/i.test(trimmed)) {
+      active = 'zh';
+      continue;
+    }
+    if (trimmed === '---' && active) continue;
+    if (active) buckets[active].push(line);
+  }
+  const en = buckets.en.join('\n').trim();
+  const zh = buckets.zh.join('\n').trim();
+  return en && zh ? { en, zh } : null;
+}
+
+function selectLocalizedReleaseNotes(body, chinese) {
+  const raw = typeof body === 'string' ? body.trim() : '';
+  if (!raw) return '';
+  const tagEn = extractTagSection(raw, 'en');
+  const tagZh = extractTagSection(raw, 'zh');
+  if (tagEn && tagZh) return chinese ? tagZh : tagEn;
+  const headingSections = extractHeadingSections(raw);
+  if (headingSections) return chinese ? headingSections.zh : headingSections.en;
+  return raw;
+}
+
 function renderReleaseNotesHtml(body, chinese) {
-  const raw = typeof body === 'string' ? body.trim().slice(0, 12_000) : '';
+  const raw = selectLocalizedReleaseNotes(body, chinese).slice(0, 12_000);
   if (!raw) {
     return `<p>${escapeHtml(chinese
       ? '本次更新包含多项优化与修复，点击下方按钮可前往 GitHub 查看完整发布公告。'
@@ -73,7 +111,7 @@ function renderReleaseNotesHtml(body, chinese) {
 }
 
 function summarizeReleaseNotesText(body, chinese) {
-  const raw = typeof body === 'string' ? body.trim() : '';
+  const raw = selectLocalizedReleaseNotes(body, chinese);
   if (!raw) return '';
   const plain = raw
     .replace(/\r\n?/g, '\n')
@@ -111,6 +149,8 @@ function buildUpdateDialogHtml({ currentVersion, version, publishedAt, assetSize
   const btnDownload = chinese ? '直接下载安装器' : 'Direct Download';
   const btnRelease = chinese ? '前往发布页查看公告' : 'View Release Notes';
   const closeLabel = chinese ? '关闭' : 'Close';
+  const langLabel = chinese ? 'EN' : '中文';
+  const langAriaLabel = chinese ? 'Switch to English' : '切换为中文';
   const dateText = formatPublishedDate(publishedAt);
   const sizeText = formatSize(assetSize);
   const metaText = sizeText ? `setup.exe · ${sizeText}` : 'setup.exe';
@@ -185,6 +225,27 @@ function buildUpdateDialogHtml({ currentVersion, version, publishedAt, assetSize
     display: inline-grid;
     place-items: center;
   }
+  .titlebar-actions {
+    -webkit-app-region: no-drag;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .lang-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .lang-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
   .close-btn {
     -webkit-app-region: no-drag;
     width: 26px;
@@ -336,7 +397,7 @@ function buildUpdateDialogHtml({ currentVersion, version, publishedAt, assetSize
     white-space: nowrap;
   }
   .btn:hover { background: var(--bg-elevated); }
-  .btn:focus-visible, .close-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn:focus-visible, .close-btn:focus-visible, .lang-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .btn-primary {
     background: var(--accent);
     border-color: var(--accent);
@@ -363,11 +424,14 @@ function buildUpdateDialogHtml({ currentVersion, version, publishedAt, assetSize
         </span>
         <span>${escapeHtml(title)}</span>
       </div>
-      <a class="close-btn" href="${ACTION_PREFIX}later" aria-label="${escapeHtml(closeLabel)}">
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"/>
-        </svg>
-      </a>
+      <div class="titlebar-actions">
+        <a class="lang-btn" href="${ACTION_PREFIX}toggle-lang" aria-label="${escapeHtml(langAriaLabel)}">${escapeHtml(langLabel)}</a>
+        <a class="close-btn" href="${ACTION_PREFIX}later" aria-label="${escapeHtml(closeLabel)}">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"/>
+          </svg>
+        </a>
+      </div>
     </div>
     <div class="hero">
       <div class="heading-row">
@@ -403,7 +467,6 @@ function showUpdateWindow({ BrowserWindow, nativeTheme }, info, signal) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve('later');
     const isDark = nativeTheme ? nativeTheme.shouldUseDarkColors !== false : true;
-    const html = buildUpdateDialogHtml({ ...info, isDark });
     const win = new BrowserWindow({
       width: 504,
       height: 510,
@@ -422,6 +485,13 @@ function showUpdateWindow({ BrowserWindow, nativeTheme }, info, signal) {
         javascript: false,
       },
     });
+
+    let currentChinese = Boolean(info.chinese);
+    const loadDialog = () => {
+      const html = buildUpdateDialogHtml({ ...info, chinese: currentChinese, isDark });
+      win.setTitle?.(currentChinese ? 'AntiToken 更新通知' : 'AntiToken Update Available');
+      return Promise.resolve(win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`));
+    };
 
     let settled = false;
     const finish = (action, destroy = false) => {
@@ -442,6 +512,11 @@ function showUpdateWindow({ BrowserWindow, nativeTheme }, info, signal) {
     win.webContents?.setWindowOpenHandler?.(() => ({ action: 'deny' }));
     win.webContents?.on?.('will-navigate', (event, url) => {
       event?.preventDefault?.();
+      if (url === `${ACTION_PREFIX}toggle-lang`) {
+        currentChinese = !currentChinese;
+        loadDialog().catch(() => finish('later', true));
+        return;
+      }
       if (url === `${ACTION_PREFIX}release`) finish('release');
       else if (url === `${ACTION_PREFIX}download`) finish('download');
       else if (url === `${ACTION_PREFIX}later`) finish('later');
@@ -454,8 +529,7 @@ function showUpdateWindow({ BrowserWindow, nativeTheme }, info, signal) {
     });
     win.on?.('closed', () => finish('later'));
 
-    Promise.resolve(win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`))
-      .catch(() => finish('later', true));
+    loadDialog().catch(() => finish('later', true));
   });
 }
 
@@ -574,4 +648,4 @@ function startUpdateChecks(electron, currentVersion) {
   });
 }
 
-module.exports = { startUpdateChecks, buildUpdateDialogHtml, renderReleaseNotesHtml };
+module.exports = { startUpdateChecks, buildUpdateDialogHtml, renderReleaseNotesHtml, selectLocalizedReleaseNotes };
