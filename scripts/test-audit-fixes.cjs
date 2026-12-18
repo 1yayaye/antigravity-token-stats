@@ -1065,6 +1065,176 @@ function encodeFieldVarint(fieldNum, value) {
       'Sentinel data-cascade-id="conversation" must be ignored instead of matching a bogus "conversation" session'
     );
     console.log('PASS: v2.41.1 native zh-CN/zh-TW Context Window labels and conversation sentinel guard verified');
+
+    // 23. Antigravity 2.42.0 Settings nav item wrapper (div.relative.group/nav-item.mx-2) & Models & Usage
+    const createSettingsNode = (tag, text = '') => {
+      const node = createDomNode(tag, text);
+      let _className = '';
+      let _id = '';
+      let _innerHTML = '';
+      const listeners = new Map();
+      const classSet = new Set();
+      const syncClasses = (str) => {
+        classSet.clear();
+        for (const c of String(str).split(/\s+/).filter(Boolean)) classSet.add(c);
+      };
+      Object.defineProperty(node, 'className', {
+        get() { return Array.from(classSet).join(' '); },
+        set(v) { _className = String(v); syncClasses(_className); },
+        enumerable: true,
+      });
+      Object.defineProperty(node, 'id', {
+        get() { return _id; },
+        set(v) { _id = String(v); node.setAttribute('id', _id); },
+        enumerable: true,
+      });
+      Object.defineProperty(node, 'innerHTML', {
+        get() { return _innerHTML; },
+        set(v) {
+          _innerHTML = String(v);
+          if (_innerHTML.includes('<svg') && node.children.length === 0) {
+            const svg = createSettingsNode('svg');
+            const span = createSettingsNode('span', 'Usage Stats');
+            node.appendChild(svg);
+            node.appendChild(span);
+          } else if (_innerHTML === '') {
+            node.children = [];
+          }
+        },
+        enumerable: true,
+      });
+      Object.defineProperty(node, 'innerText', {
+        get() { return node.textContent; },
+        set(v) { node.textContent = String(v); },
+        enumerable: true,
+      });
+      node.classList = {
+        contains: (c) => classSet.has(c),
+        add: (...cs) => cs.forEach((c) => classSet.add(c)),
+        remove: (...cs) => cs.forEach((c) => classSet.delete(c)),
+        toggle: (c, force) => {
+          const next = force === undefined ? !classSet.has(c) : Boolean(force);
+          if (next) classSet.add(c); else classSet.delete(c);
+          return next;
+        },
+      };
+      node.isConnected = true;
+      node.offsetWidth = 800;
+      node.addEventListener = (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      };
+      node.removeEventListener = (type, fn) => {
+        const list = listeners.get(type);
+        if (list) listeners.set(type, list.filter((f) => f !== fn));
+      };
+      node.click = () => {
+        for (const fn of listeners.get('click') || []) {
+          fn({ preventDefault() {}, stopPropagation() {} });
+        }
+      };
+      const attrsMap = new Map();
+      const origSetAttr = node.setAttribute.bind(node);
+      node.setAttribute = (k, v) => { attrsMap.set(k, String(v)); origSetAttr(k, v); };
+      node.getAttribute = (k) => (attrsMap.has(k) ? attrsMap.get(k) : null);
+      node.removeAttribute = (name) => { attrsMap.delete(name); };
+      node.closest = (sel) => {
+        let cur = node;
+        while (cur) {
+          if (sel === '[class*="group/nav-item"]' && String(cur.className || '').includes('group/nav-item')) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      };
+      const origQsa = node.querySelectorAll.bind(node);
+      node.querySelectorAll = (selector) => {
+        if (selector.includes('#') || selector.includes('.')) {
+          const parts = selector.split(',').map((s) => s.trim());
+          const out = [];
+          const walk = (el) => {
+            for (const c of el.children) {
+              const matched = parts.some((p) => {
+                if (p.startsWith('#')) return c.id === p.slice(1);
+                if (p.startsWith('.')) return c.classList?.contains(p.slice(1));
+                const attrMatch = p.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+                if (attrMatch) return c.getAttribute(attrMatch[1]) === attrMatch[2];
+                return c.tagName.toLowerCase() === p.toLowerCase();
+              });
+              if (matched) out.push(c);
+              walk(c);
+            }
+          };
+          walk(node);
+          return out;
+        }
+        return origQsa(selector);
+      };
+      node.querySelector = (selector) => node.querySelectorAll(selector)[0] || null;
+      return node;
+    };
+
+    const modal = createSettingsNode('div');
+    modal.className = 'settings-modal-container';
+    const split = createSettingsNode('div');
+    split.offsetWidth = 900;
+    const leftPane = createSettingsNode('div');
+    const navList = createSettingsNode('div');
+    navList.className = 'flex flex-col gap-0.5';
+    const modelsItem = createSettingsNode('div');
+    modelsItem.className = 'relative group/nav-item mx-2';
+    const modelsBtn = createSettingsNode('button', 'Models & Usage');
+    modelsBtn.setAttribute('data-testid', 'settings-nav-item-Models');
+    modelsBtn.className = 'bg-sidebar-secondary';
+    modelsItem.appendChild(modelsBtn);
+    navList.appendChild(modelsItem);
+    leftPane.appendChild(navList);
+
+    const rightPane = createSettingsNode('div');
+    rightPane.offsetWidth = 600;
+    const scroller = createSettingsNode('div');
+    const panelsContainer = createSettingsNode('div');
+    panelsContainer.className = 'grow w-full';
+    scroller.appendChild(panelsContainer);
+    const overlayScrollbar = createSettingsNode('div');
+    overlayScrollbar.setAttribute('data-testid', 'overlay-scrollbar');
+    Object.defineProperty(overlayScrollbar, 'previousElementSibling', { get: () => scroller });
+    Object.defineProperty(scroller, 'firstElementChild', { get: () => panelsContainer });
+    rightPane.appendChild(scroller);
+    rightPane.appendChild(overlayScrollbar);
+    split.appendChild(leftPane);
+    split.appendChild(rightPane);
+    modal.appendChild(split);
+
+    const docBody = createSettingsNode('body');
+    docBody.appendChild(modal);
+    global.document = {
+      body: docBody,
+      documentElement: createSettingsNode('html'),
+      head: createSettingsNode('head'),
+      getElementById: (id) => docBody.querySelector(`#${id}`) || global.document.head.querySelector(`#${id}`),
+      querySelector: (sel) => (sel === '.settings-modal-container' ? modal : null),
+      querySelectorAll: (sel) => docBody.querySelectorAll(sel),
+      createElement: (tag) => createSettingsNode(tag),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    standaloneMod.initAntigravitySettingsInjector();
+    assert.strictEqual(modelsItem.children.length, 1, 'Usage Stats button must NOT nest inside Models group/nav-item wrapper');
+    assert.strictEqual(navList.children.length, 2, 'navList must gain a sibling nav item for Usage Stats');
+    const statsNavItem = navList.children[1];
+    assert.strictEqual(statsNavItem.id, 'antigravity-stats-nav-item');
+    assert.ok(statsNavItem.classList.contains('group/nav-item') && statsNavItem.classList.contains('mx-2'));
+    const statsBtn = statsNavItem.children[0];
+    assert.strictEqual(statsBtn.id, 'antigravity-stats-nav-btn');
+
+    statsBtn.click();
+    assert.ok(statsBtn.classList.contains('bg-sidebar-secondary'), 'Clicking Usage Stats activates nav button');
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), 'true');
+    modelsBtn.click();
+    assert.ok(!statsBtn.classList.contains('bg-sidebar-secondary'), 'Clicking Models & Usage deactivates Usage Stats button');
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), null);
+    console.log('PASS: v2.42.0 Settings nav wrapper injection and tab switching verified');
   } finally {
     if (savedWindow === undefined) delete global.window; else global.window = savedWindow;
     if (savedDocument === undefined) delete global.document; else global.document = savedDocument;

@@ -319,8 +319,9 @@ async function runRealDeviceAcceptance() {
             const modal = document.querySelector('.settings-modal-container');
             const modelsBtn = modal
               ? Array.from(modal.querySelectorAll('button')).find((b) => {
+                  if (b.getAttribute('data-testid') === 'settings-nav-item-Models') return true;
                   const text = (b.innerText || '').trim();
-                  return text === 'Models' || text === '模型' || text === '模型配置';
+                  return text === 'Models' || text === 'Models & Usage' || text === '模型' || text === '模型配置' || text === '模型与用量';
                 })
               : null;
             (modelsBtn || navBtn)?.click();

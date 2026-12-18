@@ -268,7 +268,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Strong': '高对比度',
   'Dark Theme': '深色模式',
   'Light Theme': '浅色模式',
-  'System': '跟随系统设置',
+  'System': '系统',
   'Preset': '色彩预设',
   'Default Dark': '默认深色',
   'Edit': '编辑',
@@ -1434,6 +1434,64 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'The models of this machine are still loading.': '此机器的模型仍在加载中。',
   'Loading models...': '正在加载模型…',
   'No Models Available': '暂无可用模型',
+
+  // === v2.42.0 Additions (Sectioned Settings, Voice, Permissions, Browser Add to Chat, Plugins Review, RTL) ===
+  'Preferences': '偏好设置',
+  'Agent': '智能体功能',
+  'Agent Access': '智能体访问权限',
+  'Import': '导入',
+  'Project General': '项目常规',
+  'Workspace General': '工作区常规',
+  'Search settings...': '搜索设置...',
+  'Needs review': '需要审核',
+  'Show tool arguments': '显示工具参数',
+  'Hide tool arguments': '隐藏工具参数',
+  'Switch to default text direction': '切换为默认文本方向',
+  'Switch to RTL text direction': '切换为 RTL 文本方向',
+  'Terminal: Add to Chat': '终端：添加到聊天',
+  'Voice transcript': '语音对话记录',
+  'Stop Voice Recording': '停止语音录音',
+  'Next voice': '下一个语音',
+  'Previous voice': '上一个语音',
+  'Bad voice call': '语音通话欠佳',
+  'Allow microphone access to start Voice': '允许访问麦克风即可开启语音功能',
+  'Configure voice mode and speech dictation preferences.': '配置语音模式与语音听写偏好设置。',
+  'Plugin permissions': '插件权限',
+  'Notification Preferences': '通知偏好',
+  'Orchestrator model selection': 'Orchestrator 模型选择',
+  'The Orchestrator\'s own planner': 'Orchestrator 自带规划器',
+  'Default uses server-managed routing and Orchestrator quota. Custom pins specific models for orchestration and execution.': '“默认”模式使用服务器托管路由与 Orchestrator 配额；“自定义”模式可为编排与执行固定特定模型。',
+  'Hook commands could not be loaded for preview.': '无法加载 Hook 命令以供预览。',
+  'Modify permissions for file and terminal tools.': '修改文件与终端工具的权限。',
+  'Enable telemetry': '启用遥测',
+  'Enable sandbox mode': '启用沙箱模式',
+  'Configure your interface layout, chat input, application behavior, and workspace defaults.': '配置界面布局、对话输入、应用程序行为与工作区默认设置。',
+  'Floating chat input': '悬浮对话输入框',
+  'Show a floating input bar at the bottom when the side panel is maximized.': '侧边栏最大化时，在底部显示悬浮输入栏。',
+  'Keyboard shortcuts for quick navigation and control.': '用于快速导航与控制的键盘快捷键。',
+  'Your Google AI Pro trial has lower rate limits and fewer models than paid Pro. You can upgrade to a paid Google AI Pro or Ultra plan for full access.': '您的 Google AI Pro 试用版速率上限更低、可用模型更少。升级至付费版 Google AI Pro 或 Ultra 方案即可解锁完整访问权限。',
+  'API Keys': 'API 密钥',
+  'your Google AI Studio key': '您的 Google AI Studio 密钥',
+  'to use Gemini models at API pricing for chats on this computer.': '，即可在这台计算机上按 API 价格使用 Gemini 模型进行对话。',
+  'Add your Google AI Studio key to use Gemini models at API pricing for chats on this computer.': '添加您的 Google AI Studio 密钥，即可在这台计算机上按 API 价格使用 Gemini 模型进行对话。',
+  'Gemini API Key': 'Gemini API 密钥',
+  'Enter API key': '请输入 API 密钥',
+  'Control what the agent can access and run without asking for approval.': '控制智能体无需请求批准即可访问和执行的内容。',
+  'Browsing data': '浏览数据',
+  'Clear history, cookies and site data from the built-in browser, or manage cookies for each site.': '清除内置浏览器中的历史记录、Cookie 与网站数据，或管理各个网站的 Cookie。',
+  'Scan the code to open this device in Remote Control, or': '扫描二维码即可在远程控制中打开此设备，或',
+  'This project was created for the': '此项目专为',
+  'automation.': '自动化任务创建。',
+  'automation. Also includes': '自动化任务创建，同时包含',
+  'This project is managed by the': '此项目由',
+  'This workspace is managed by the': '此工作区由',
+  'automation and can only be deleted by deleting that automation.': '自动化任务托管，仅可通过删除该自动化任务一并移除。',
+  'Manage project folders and settings.': '管理项目文件夹与设置。',
+  'Manage workspace folders and settings.': '管理工作区文件夹与设置。',
+  'Manage workspace folders, agent settings, and permissions.': '管理工作区文件夹、智能体设置及权限。',
+  'Manage project folders.': '管理项目文件夹。',
+  'Manage workspace folders.': '管理工作区文件夹。',
+  'Changes plugins can make without asking.': '插件无需询问即可进行的更改。',
 };
 
 // Sentence-case view so variants like "New conversation" still translate.
@@ -1956,6 +2014,13 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
     pattern: /^(Mute|Unmute)\s+Antigravity\s*\(([^)]+)\)$/i,
     replace: (_m, action, shortcut) =>
       `${action.toLowerCase() === 'mute' ? '将 Antigravity 静音' : '取消 Antigravity 静音'} (${shortcut})`
+  },
+  {
+    pattern: /^Configure remote control, network secrets, environment variables, and runtime settings for your local and (.+?) environments\.$/i,
+    replace: (_m, surface) => {
+      const surfaceZh = surface.toLowerCase() === 'remote' ? '远程' : surface;
+      return `配置本地与${surfaceZh}环境的远程控制、网络密钥、环境变量与运行时设置。`;
+    }
   }
 ];
 
@@ -1977,8 +2042,8 @@ export const EXCLUSION_SELECTORS = [
   '.monaco-editor',
   '.xterm',
   '[data-testid^="shortcut-row-"]',
-  '.max-w-2xl:has([data-testid^="shortcut-row-"])',
-  '.max-w-2xl:has(input[placeholder="Search shortcuts..."])',
+  '.max-w-2xl:has([data-testid^="shortcut-row-"]) > .flex-col.gap-8',
+  '.max-w-2xl:has(input[placeholder="Search shortcuts..."]) > .flex-col.gap-8',
   '#antigravity-stats-settings-content', // Already handled by Stats i18n
   '[data-ag-cache-hit-row="true"]' // Managed directly by standalone injector
 ];

@@ -2,6 +2,17 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
+## [1.10.1] - 2026-12-18
+
+### Added
+- **Antigravity 2.42.0 Settings & UI Adaptation (`hosts/antigravity/src/standalone.tsx`, `hosts/antigravity/src/i18n/antigravity-ui-dict.ts`, `hosts/antigravity/scripts/run-device-acceptance.cjs`, `scripts/test-audit-fixes.cjs`, `scripts/test-i18n-engine.cjs`)**:
+  - Adapted Settings sidebar injection (`initAntigravitySettingsInjector`) to Antigravity 2.42.0's refactored `Preferences` / `Agent` / `System` layout and `div.group/nav-item.mx-2` nav wrappers (`#antigravity-stats-nav-item` sibling insertion with fallback), added `Models & Usage` / `模型与用量` nav-lookup fallbacks in `standalone.tsx` and `run-device-acceptance.cjs`, and aligned inactive nav text/icon styling with `text-muted-foreground`.
+  - Expanded `UI_EXACT_MAP` and `UI_DYNAMIC_RULES` with Antigravity 2.42.0 strings (sectioned Settings, Voice mode, Agent Access & safety permissions, Remote Control, Workspace/Project general & automation notices, API Keys fragments, Browsing Data, Orchestrator model selection, RTL toggles), fixed the `'System': '系统'` header translation collision, and narrowed the Shortcuts exclusion selector so the top `Shortcuts` (`快捷键指南`) title and subtitle translate while shortcut rows and search stay untranslated.
+  - Verified compatibility against Antigravity 2.42.0 (`app.asar` main/preload entrypoints, live DOM mount/unmount, and quota/context integrations) and added regression coverage in `scripts/test-audit-fixes.cjs` and `scripts/test-i18n-engine.cjs`.
+
+### Release Notes (补充说明)
+- **Scope**: Release asset `antigravity-token-stats-v1.10.1-setup.exe` targets **Antigravity Desktop only**.
+
 ## [1.10.0] - 2026-12-15
 
 ### Added
