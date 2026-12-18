@@ -285,7 +285,7 @@ namespace AntiTokenSetup.Services
             foreach (var (rootDir, source) in candidates)
             {
                 var info = InspectDesktopDirectory(rootDir, source, contract, running, isAdmin);
-                if (info.HasAsar || string.Equals(source, "Selected", StringComparison.Ordinal))
+                if (info.HasAsar)
                 {
                     results.Add(info);
                 }

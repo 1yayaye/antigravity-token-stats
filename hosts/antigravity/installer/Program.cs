@@ -263,7 +263,10 @@ namespace AntiTokenSetup
                     }
 
                     saved.LastInstallDir = rootDir;
-                    PreferencesStore.SaveInstallerPreferences(saved, prefsOverride);
+                    if (ShouldPersistCliPreferences(prefsOverride, rootDir))
+                    {
+                        PreferencesStore.SaveInstallerPreferences(saved, prefsOverride);
+                    }
 
                     if (HasFlag(args, "--launch"))
                     {
@@ -315,16 +318,19 @@ namespace AntiTokenSetup
                         ProxyInstaller.Install(rootDir, host, port, type, Console.WriteLine);
                     }
 
-                    PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
+                    if (ShouldPersistCliPreferences(prefsOverride, rootDir))
                     {
-                        ZhPack = !noZhPack,
-                        EnableProxy = !noProxy,
-                        ProxyHost = host,
-                        ProxyPort = port,
-                        ProxyType = type,
-                        LaunchAfter = prevSaved?.LaunchAfter ?? true,
-                        LastInstallDir = rootDir
-                    }, prefsOverride);
+                        PreferencesStore.SaveInstallerPreferences(new InstallerPreferences
+                        {
+                            ZhPack = !noZhPack,
+                            EnableProxy = !noProxy,
+                            ProxyHost = host,
+                            ProxyPort = port,
+                            ProxyType = type,
+                            LaunchAfter = prevSaved?.LaunchAfter ?? true,
+                            LastInstallDir = rootDir
+                        }, prefsOverride);
+                    }
 
                     Console.WriteLine($"SUCCESS: Patched {res.AsarPath} ({res.SizeBytes} bytes, backupCreated={res.BackupCreated})");
                     return 0;
@@ -354,6 +360,16 @@ namespace AntiTokenSetup
                 Console.Error.WriteLine($"ERROR: {ex.Message}");
                 return 1;
             }
+        }
+
+        private static bool ShouldPersistCliPreferences(string prefsOverride, string rootDir)
+        {
+            if (!string.IsNullOrEmpty(prefsOverride) ||
+                !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ANTIGRAVITY_PREFS_PATH")))
+            {
+                return true;
+            }
+            return !string.IsNullOrEmpty(rootDir) && File.Exists(Path.Combine(rootDir, "Antigravity.exe"));
         }
 
         private static bool HasFlag(string[] args, string flag)

@@ -953,6 +953,64 @@ test('Standalone C# .exe installer: real Antigravity app.asar copy patch and rol
   }
 });
 
+test('Standalone C# .exe installer: skips stale preferred path and isolates ad-hoc --patch-dir prefs', async () => {
+  const builtExe = resolveBuiltInstallerExe();
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-stale-pref-'));
+  const fakeLocalAppData = path.join(tmpRoot, 'localappdata');
+  const mockResourcesDir = path.join(tmpRoot, 'mock-only', 'resources');
+  const staleDir = path.join(tmpRoot, 'deleted-previous-dir');
+  fs.mkdirSync(fakeLocalAppData, { recursive: true });
+  fs.mkdirSync(mockResourcesDir, { recursive: true });
+
+  try {
+    // 1. Ad-hoc --patch-dir without Antigravity.exe and without --prefs must not write LOCALAPPDATA preferences.json
+    const mockSrc = path.join(tmpRoot, 'src');
+    fs.mkdirSync(path.join(mockSrc, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(mockSrc, 'dist', 'main.js'), '"use strict";\nconsole.log("ok");\n', 'utf8');
+    fs.writeFileSync(path.join(mockSrc, 'dist', 'preload.js'), '"use strict";\n', 'utf8');
+    await asar.createPackage(mockSrc, path.join(mockResourcesDir, 'app.asar'));
+
+    const isolatedEnv = { ...process.env, LOCALAPPDATA: fakeLocalAppData };
+    delete isolatedEnv.ANTIGRAVITY_PREFS_PATH;
+    execFileSync(builtExe, [
+      '--patch-dir', mockResourcesDir,
+      '--no-proxy',
+      '--min-asar-size', '100',
+      '--dev-bundle', path.join(tmpRoot, 'dev.path'),
+      '--no-gui'
+    ], { encoding: 'utf8', env: isolatedEnv });
+
+    assert(!fs.existsSync(path.join(fakeLocalAppData, 'AntiToken', 'preferences.json')),
+      'Ad-hoc --patch-dir without Antigravity.exe or --prefs must not pollute user preferences.json');
+
+    // 2. DetectDesktopInstallations must discard nonexistent stale preferredPath so valid installs stay prioritized
+    const psScript = [
+      `$asm = [System.Reflection.Assembly]::LoadFrom('${builtExe.replace(/'/g, "''")}')`,
+      '$contract = [AntiTokenSetup.Services.EmbeddedAssets]::LoadContract()',
+      `$list = [AntiTokenSetup.Services.EnvironmentDetector]::DetectDesktopInstallations($contract, '${staleDir.replace(/'/g, "''")}')`,
+      '$rows = @($list | Select-Object RootDir, Source, HasAsar)',
+      'ConvertTo-Json -InputObject $rows -Compress'
+    ].join('; ');
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', psScript], { encoding: 'utf8' }).trim();
+    const items = JSON.parse(out || '[]');
+    assert(Array.isArray(items), `Expected JSON array from DetectDesktopInstallations, got: ${out}`);
+    assert(items.every((item) => item.HasAsar === true && item.RootDir !== staleDir),
+      `Stale preferredPath must never appear in DetectDesktopInstallations: ${out}`);
+
+    let hasRealHost = false;
+    try {
+      findAntigravityExe();
+      hasRealHost = true;
+    } catch {}
+    if (hasRealHost) {
+      assert(items.length >= 1 && items[0].HasAsar === true,
+        `DetectDesktopInstallations must fall back to real host installation when preferredPath is stale: ${out}`);
+    }
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+});
+
 // ============================================================================
 // RUNNER
 // ============================================================================

@@ -934,7 +934,7 @@ namespace AntiTokenSetup.UI
 
         private void UpdateInstallButtonText()
         {
-            if (_currentInstall != null && !_currentInstall.IsPatched && _lastResolvedDefaults != null && _lastResolvedDefaults.RestoredFromSaved)
+            if (_currentInstall != null && _currentInstall.HasAsar && !_currentInstall.IsPatched && _lastResolvedDefaults != null && _lastResolvedDefaults.RestoredFromSaved)
             {
                 _btnInstall.Text = T("按上次配置一键重装", "Reapply Previous Setup");
             }
@@ -1053,10 +1053,9 @@ namespace AntiTokenSetup.UI
                 else
                 {
                     _currentInstall = null;
-                    if (!string.IsNullOrWhiteSpace(preferredDir))
-                    {
-                        _cmbPath.Text = preferredDir;
-                    }
+                    _cmbPath.Text = !string.IsNullOrWhiteSpace(preferredDir) && Directory.Exists(preferredDir)
+                        ? preferredDir
+                        : "";
                     AppendLog(T(
                         "未自动检测到 Antigravity 桌面端，请点击「浏览...」手动选择安装目录。",
                         "Antigravity Desktop not auto-detected. Use Browse... to locate it."));
@@ -1149,7 +1148,8 @@ namespace AntiTokenSetup.UI
             if (resolved.ZhPack) enabledNames.Add(T("中文翻译包", "Zh-pack"));
             if (resolved.EnableProxy) enabledNames.Add(T("本地代理", "Proxy"));
 
-            if (resolved.RestoredFromSaved && enabledNames.Count > 0)
+            bool canOneClickReapply = _currentInstall != null && _currentInstall.HasAsar && !_currentInstall.IsPatched;
+            if (resolved.RestoredFromSaved && canOneClickReapply && enabledNames.Count > 0)
             {
                 AppendLog(T(
                     $"已自动载入上次安装配置（{string.Join("、", enabledNames)}），可直接一键重装。",
