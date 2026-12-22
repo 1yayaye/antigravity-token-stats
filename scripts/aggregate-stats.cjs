@@ -232,7 +232,7 @@ let lastScanTime = 0;
 let lastAggregatedStats = null;
 let lastAggregatedDir = null;
 const FAST_SCAN_TTL = 300; // 300ms throttle for back-to-back incremental calls
-const PERSIST_CACHE_VERSION = 14;
+const PERSIST_CACHE_VERSION = 15;
 const CACHE_FLUSH_DELAY_MS = 50;
 const CACHE_LOCK_MAX_AGE_MS = 10000;
 let cacheDirty = false;
@@ -240,11 +240,14 @@ let cacheFlushTimer = null;
 let cacheWarningLogged = false;
 
 // --- Account Attribution Fact Store (independent of rebuildable stats-cache) ---
-const ATTRIBUTION_STORE_VERSION = 1;
+const ATTRIBUTION_STORE_VERSION = 2;
 const ATTRIBUTION_FLUSH_DELAY_MS = 150;
+const MAX_ATTRIBUTION_TIMELINE_SEGMENTS = 2000;
+const MAX_ATTRIBUTION_TIMELINE_AGE_MS = 180 * 86400000;
+const MAX_OBSERVATION_FUTURE_SKEW_MS = 5 * 60_000;
 const VALID_TIERS = new Set(['free', 'pro', 'ultra_5x', 'ultra_20x']);
 const attributionStores = new Map(); // filePath -> { data, dirty, flushTimer }
-let activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: 0 };
+let activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: 0, segmentIndex: -1 };
 
 function getAttributionFilePath(dataDir) {
   if (process.env.ANTIGRAVITY_ATTRIBUTION_PATH) return process.env.ANTIGRAVITY_ATTRIBUTION_PATH;
@@ -263,7 +266,98 @@ function createEmptyAttributionData() {
     salt: crypto.randomBytes(16).toString('hex'),
     accounts: {},
     generations: {},
+    timeline: [],
   };
+}
+
+function normalizeTimeline(raw) {
+  if (!Array.isArray(raw)) return [];
+  const valid = [];
+  for (const seg of raw) {
+    if (!seg || typeof seg !== 'object') continue;
+    const accountKey = seg.accountKey === null
+      ? null
+      : (typeof seg.accountKey === 'string' && seg.accountKey.trim() ? seg.accountKey.trim() : undefined);
+    if (accountKey === undefined) continue;
+    const startMs = Number(seg.startMs);
+    const endMs = Number(seg.endMs);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) continue;
+    valid.push({ accountKey, startMs, endMs });
+  }
+  valid.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const nonOverlapping = [];
+  for (const seg of valid) {
+    const prev = nonOverlapping[nonOverlapping.length - 1];
+    if (prev && prev.endMs > seg.startMs) {
+      prev.endMs = Math.max(prev.startMs, seg.startMs);
+    }
+    nonOverlapping.push(seg);
+  }
+  return nonOverlapping;
+}
+
+function appendOrExtendTimelineSegment(data, accountKey, observedAtMs) {
+  if (!Array.isArray(data.timeline)) data.timeline = [];
+  const idx = activeAccountState.segmentIndex;
+  const current = idx >= 0 && idx < data.timeline.length ? data.timeline[idx] : null;
+  if (current && current.accountKey === accountKey && observedAtMs >= current.startMs) {
+    if (observedAtMs > current.endMs) current.endMs = observedAtMs;
+    return idx;
+  }
+  // Align a fresh segment to the observed SQLite whole-second bucket so a single
+  // observation without a follow-up heartbeat still matches its own second.
+  const segStart = Math.floor(observedAtMs / 1000) * 1000;
+  const segEnd = segStart + 1000;
+  const last = data.timeline[data.timeline.length - 1];
+  if (last && last.endMs > segStart) {
+    last.endMs = Math.max(last.startMs, segStart);
+  }
+  data.timeline.push({ accountKey, startMs: segStart, endMs: segEnd });
+  return data.timeline.length - 1;
+}
+
+function pruneAttributionTimeline(data, nowMs) {
+  if (!Array.isArray(data.timeline) || data.timeline.length === 0) {
+    activeAccountState.segmentIndex = -1;
+    return;
+  }
+  const cutoffMs = nowMs - MAX_ATTRIBUTION_TIMELINE_AGE_MS;
+  let dropCount = 0;
+  while (
+    dropCount < data.timeline.length - 1 &&
+    (data.timeline.length - dropCount > MAX_ATTRIBUTION_TIMELINE_SEGMENTS || data.timeline[dropCount].endMs < cutoffMs)
+  ) {
+    dropCount++;
+  }
+  if (dropCount > 0) {
+    data.timeline.splice(0, dropCount);
+    activeAccountState.segmentIndex = activeAccountState.segmentIndex >= dropCount
+      ? activeAccountState.segmentIndex - dropCount
+      : -1;
+  }
+}
+
+function lookupTimeline(timeline, tsMs) {
+  if (!Array.isArray(timeline) || timeline.length === 0) return { matched: false };
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const seg = timeline[i];
+    if (seg.startMs <= tsMs && tsMs < seg.endMs) {
+      return { matched: true, accountKey: seg.accountKey };
+    }
+  }
+  return { matched: false };
+}
+
+function sameQuotaBucket(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.displayName === b.displayName &&
+    a.bucketId === b.bucketId &&
+    a.remainingFraction === b.remainingFraction &&
+    a.usedFraction === b.usedFraction &&
+    a.resetTime === b.resetTime
+  );
 }
 
 function sanitizeQuotaBucket(bucket) {
@@ -300,12 +394,14 @@ function loadAttributionStore(dataDir) {
   try {
     if (fs.existsSync(filePath)) {
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      if (parsed && parsed.version === ATTRIBUTION_STORE_VERSION && typeof parsed.salt === 'string' && parsed.salt.length >= 16) {
+      const isSupportedVersion = parsed && (parsed.version === 1 || parsed.version === ATTRIBUTION_STORE_VERSION);
+      if (isSupportedVersion && typeof parsed.salt === 'string' && parsed.salt.length >= 16) {
         data = {
           version: ATTRIBUTION_STORE_VERSION,
           salt: parsed.salt,
           accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
           generations: parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
+          timeline: parsed.version >= 2 ? normalizeTimeline(parsed.timeline) : [],
         };
       }
     }
@@ -367,17 +463,28 @@ function getAccountsStateSnapshot(dataDir) {
   };
 }
 
+function flushAttributionStores() {
+  for (const [fp, entry] of attributionStores.entries()) {
+    flushAttributionStoreSync(fp, entry);
+  }
+}
+
 function recordAccountObservation(obs, dataDir) {
   const { filePath, entry } = loadAttributionStore(dataDir);
+  const nowMs = Date.now();
   const observedAtMs = (obs && typeof obs.observedAtMs === 'number' && Number.isFinite(obs.observedAtMs))
     ? obs.observedAtMs
-    : Date.now();
+    : nowMs;
 
-  // Reject stale out-of-order observations from older windows.
-  if (activeAccountState.lastObservedAtMs > 0 && observedAtMs + 1000 < activeAccountState.lastObservedAtMs) {
+  // Reject future-skewed or out-of-order observations so stale multi-renderer events cannot roll back state.
+  if (
+    observedAtMs > nowMs + MAX_OBSERVATION_FUTURE_SKEW_MS ||
+    (activeAccountState.lastObservedAtMs > 0 && observedAtMs < activeAccountState.lastObservedAtMs)
+  ) {
     return {
       accountKey: activeAccountState.accountKey,
       changed: false,
+      snapshotChanged: false,
       ignored: true,
       state: getAccountsStateSnapshot(dataDir),
     };
@@ -385,32 +492,42 @@ function recordAccountObservation(obs, dataDir) {
 
   if (!obs || obs.loggedOut === true) {
     const changed = activeAccountState.accountKey !== null;
-    activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: observedAtMs };
-    return { accountKey: null, changed, state: getAccountsStateSnapshot(dataDir) };
+    const segIdx = appendOrExtendTimelineSegment(entry.data, null, observedAtMs);
+    activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: observedAtMs, segmentIndex: segIdx };
+    pruneAttributionTimeline(entry.data, nowMs);
+    entry.dirty = true;
+    flushAttributionStoreSync(filePath, entry);
+    return { accountKey: null, changed, snapshotChanged: changed, state: getAccountsStateSnapshot(dataDir) };
   }
 
-  let accountKey = typeof obs.accountKey === 'string' && obs.accountKey.trim()
-    ? obs.accountKey.trim()
-    : null;
-  if (!accountKey && typeof obs.email === 'string' && obs.email.trim()) {
+  // Prefer main-process salted HMAC from email over caller-supplied accountKey.
+  let accountKey = null;
+  if (typeof obs.email === 'string' && obs.email.trim()) {
     accountKey = hashAccountIdentity(obs.email, dataDir);
+  } else if (typeof obs.accountKey === 'string' && obs.accountKey.trim()) {
+    accountKey = obs.accountKey.trim();
   }
   if (!accountKey) {
-    return { accountKey: activeAccountState.accountKey, changed: false, state: getAccountsStateSnapshot(dataDir) };
+    return { accountKey: activeAccountState.accountKey, changed: false, snapshotChanged: false, state: getAccountsStateSnapshot(dataDir) };
   }
 
   const changed = activeAccountState.accountKey !== accountKey;
+  const segIdx = appendOrExtendTimelineSegment(entry.data, accountKey, observedAtMs);
   activeAccountState = {
     accountKey,
     confirmedAtMs: changed ? observedAtMs : activeAccountState.confirmedAtMs,
     lastObservedAtMs: observedAtMs,
+    segmentIndex: segIdx,
   };
+  pruneAttributionTimeline(entry.data, nowMs);
 
   // Whitelist-only persistence: never persist raw email, description, or credentials.
   const prev = entry.data.accounts[accountKey] || { accountKey };
   const maskedEmail = (typeof obs.maskedEmail === 'string' && obs.maskedEmail.trim())
     ? obs.maskedEmail.trim().slice(0, 80)
     : (typeof obs.email === 'string' ? maskEmailAddress(obs.email) : prev.maskedEmail);
+  const nextGemini = obs.weeklyGemini ? sanitizeQuotaBucket(obs.weeklyGemini) : prev.weeklyGemini;
+  const nextClaude = obs.weeklyClaude ? sanitizeQuotaBucket(obs.weeklyClaude) : prev.weeklyClaude;
   const nextRecord = {
     accountKey,
     ...(prev.alias ? { alias: prev.alias } : {}),
@@ -420,13 +537,25 @@ function recordAccountObservation(obs, dataDir) {
       ? { rawTierName: obs.rawTierName.trim().slice(0, 64) }
       : (prev.rawTierName ? { rawTierName: prev.rawTierName } : {})),
     lastObservedAt: new Date(observedAtMs).toISOString(),
-    ...(obs.weeklyGemini ? { weeklyGemini: sanitizeQuotaBucket(obs.weeklyGemini) } : (prev.weeklyGemini ? { weeklyGemini: prev.weeklyGemini } : {})),
-    ...(obs.weeklyClaude ? { weeklyClaude: sanitizeQuotaBucket(obs.weeklyClaude) } : (prev.weeklyClaude ? { weeklyClaude: prev.weeklyClaude } : {})),
+    ...(nextGemini ? { weeklyGemini: nextGemini } : {}),
+    ...(nextClaude ? { weeklyClaude: nextClaude } : {}),
   };
+  const snapshotChanged = changed ||
+    prev.maskedEmail !== nextRecord.maskedEmail ||
+    prev.tier !== nextRecord.tier ||
+    prev.rawTierName !== nextRecord.rawTierName ||
+    !sameQuotaBucket(prev.weeklyGemini, nextRecord.weeklyGemini) ||
+    !sameQuotaBucket(prev.weeklyClaude, nextRecord.weeklyClaude);
   entry.data.accounts[accountKey] = nextRecord;
-  scheduleAttributionFlush(filePath, entry);
+  entry.dirty = true;
 
-  return { accountKey, changed, state: getAccountsStateSnapshot(dataDir) };
+  if (changed || snapshotChanged) {
+    flushAttributionStoreSync(filePath, entry);
+  } else {
+    scheduleAttributionFlush(filePath, entry);
+  }
+
+  return { accountKey, changed, snapshotChanged, state: getAccountsStateSnapshot(dataDir) };
 }
 
 function setAccountAlias(accountKey, alias, dataDir) {
@@ -452,6 +581,18 @@ function resolveGenerationAccountKey(sessionId, usage, tsMs, isExactTs, storeCtx
   const sessionMap = entry.data.generations[sessionId];
   if (sessionMap && typeof sessionMap[idxKey] === 'string') {
     return sessionMap[idxKey];
+  }
+
+  if (isExactTs && typeof tsMs === 'number' && Number.isFinite(tsMs)) {
+    const timelineHit = lookupTimeline(entry.data.timeline, tsMs);
+    if (timelineHit.matched) {
+      // Three-state match: a confirmed logged-out segment must block active-account fallback.
+      if (timelineHit.accountKey === null) return undefined;
+      if (!entry.data.generations[sessionId]) entry.data.generations[sessionId] = {};
+      entry.data.generations[sessionId][idxKey] = timelineHit.accountKey;
+      scheduleAttributionFlush(filePath, entry);
+      return timelineHit.accountKey;
+    }
   }
 
   // Conservative attribution: freeze only when an active account is confirmed and the
@@ -481,7 +622,7 @@ function resetAttributionRuntimeState() {
     flushAttributionStoreSync(fp, entry);
   }
   attributionStores.clear();
-  activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: 0 };
+  activeAccountState = { accountKey: null, confirmedAtMs: 0, lastObservedAtMs: 0, segmentIndex: -1 };
 }
 
 function isPersistentCacheDisabled() {
@@ -817,6 +958,12 @@ const OFFICIAL_MODEL_PRICING = {
     outputPerM: 7.50,
     pool: 'gemini',
   },
+  'gemini-4-helium': {
+    inputPerM: 1.50,
+    cacheReadPerM: 0.075,
+    outputPerM: 7.50,
+    pool: 'gemini',
+  },
   'gemini-3.8-flash': {
     inputPerM: 0.75,
     cacheReadPerM: 0.075,
@@ -890,6 +1037,7 @@ function resolveOfficialModelId(modelName) {
   }
   if (m.includes('carbon')) return 'gemini-4-carbon';
   if (m.includes('neon')) return 'gemini-4-neon';
+  if (m.includes('helium')) return 'gemini-4-helium';
   // worker must match before orchestrator and flash
   if (
     m.includes('hydrogen') ||
@@ -1954,7 +2102,7 @@ function extractSessionPerformanceMetrics(dbOrSteps) {
 }
 
 const CONTEXT_LIMIT_TIERS = [256000, 512000, 1000000, 2000000];
-const DOUBLED_OFFICIAL_MODELS = new Set(['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'claude-opus-5-5']);
+const DOUBLED_OFFICIAL_MODELS = new Set(['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-helium', 'gemini-4-neon', 'claude-opus-5-5']);
 
 function stepUpContextTier(baseLimit, tokens) {
   if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= baseLimit) return baseLimit;
@@ -2358,6 +2506,7 @@ module.exports = {
   recordAccountObservation,
   setAccountAlias,
   getAccountsStateSnapshot,
+  flushAttributionStores,
   resetAttributionRuntimeState,
 };
 

@@ -2,6 +2,22 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
+## [1.10.2] - 2026-12-22
+
+### Fixed
+- **Gemini 4 Helium Pricing, Model Resolution & Context Window (`scripts/aggregate-stats.cjs`, `scripts/test-subscription-pricing.cjs`, `scripts/test-context-widget.cjs`, `scripts/test-persistent-cache.cjs`)**:
+  - Added `gemini-4-helium` to `OFFICIAL_MODEL_PRICING` (`$1.50` input / `$0.075` cache read / `$7.50` output per 1M tokens, `gemini` pool), `resolveOfficialModelId()`, and `DOUBLED_OFFICIAL_MODELS` (512K default context window).
+  - Bumped `PERSIST_CACHE_VERSION` from `14` to `15` so existing SQLite caches invalidate and backfill historical `gemini-4-helium` spend and weekly model token breakdowns automatically.
+- **Persistent Account Attribution Timeline & Early Identity Reporting (`scripts/aggregate-stats.cjs`, `hosts/antigravity/src/quota.ts`, `hosts/antigravity/scripts/loader.cjs`, `scripts/test-account-attribution.cjs`, `scripts/test-live-quota.cjs`)**:
+  - Upgraded the independent attribution store schema from `v1` to `v2` (with automatic `v1 -> v2` migration preserving `salt`, `accounts`, and `generations`) and added non-overlapping half-open `timeline` intervals (`[startMs, endMs)`) with whole-second alignment for single observations, three-state logged-out matching, strict monotonic out-of-order rejection, main-process salt priority when `email` is present, and `2000` segments / `180` days retention.
+  - Added synchronous flush on account switch, logout, and snapshot changes, exported `flushAttributionStores()` for Electron `before-quit`, and separated `snapshotChanged` from `changed` so `loader.cjs` skips renderer broadcasts on heartbeat-only updates while preserving quota/tier broadcasts.
+  - Updated `fetchLiveQuota()` to report identity before `retrieveUserQuotaSummary()` completes, immediately report switched `afterEmail` without writing back stale quota snapshots, and updated `pollAccountIdentityChange()` to handle initial login observation and 30-second heartbeats.
+- **Quota Card Cleanup (`src/components/stats/QuotaHeroCard.tsx`, `src/i18n/translations.ts`, `src/i18n/translations-zh.ts`)**:
+  - Removed the `accountUnattributedHint` inline banner from `QuotaHeroCard` and dropped the unused translation keys.
+
+### Release Notes (补充说明)
+- **Scope**: Release asset `antigravity-token-stats-v1.10.2-setup.exe` targets **Antigravity Desktop only**.
+
 ## [1.10.1] - 2026-12-18
 
 ### Added

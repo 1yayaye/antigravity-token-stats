@@ -138,7 +138,6 @@ export const QuotaHeroCard: React.FC<{ stats: AggregatedStats }> = ({ stats }) =
         : '∞';
 
   const hasLiveUnexpiredPool = visibleWeeklyPools.some(cfg => metrics.pools[cfg.pool].weeklyCostUsd !== null);
-  const hasUnattributedInCycle = visibleWeeklyPools.some(cfg => Boolean(metrics.pools[cfg.pool].hasUnattributedInCycle));
 
   return (
     <section className="bento-tile quota-card-row" aria-label={t('subscriptionQuotaTitle')}>
@@ -151,14 +150,6 @@ export const QuotaHeroCard: React.FC<{ stats: AggregatedStats }> = ({ stats }) =
               title={t('liveQuotaDetected')}
               aria-label={t('liveQuotaDetected')}
             />
-          )}
-          {hasUnattributedInCycle && (
-            <span
-              className="text-[10px] text-muted-foreground ml-1.5 truncate max-w-[260px]"
-              title={t('accountUnattributedHint')}
-            >
-              {t('accountUnattributedHint')}
-            </span>
           )}
         </div>
         <div className="flex items-center gap-1.5">

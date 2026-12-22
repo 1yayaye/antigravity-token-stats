@@ -257,8 +257,20 @@ export async function fetchLiveQuota(force = false): Promise<LiveQuotaSummary | 
         invalidateLiveQuotaCache();
         return await fetchLiveQuota(true);
       }
+      let earlyAccountKey: string | undefined;
       if (beforeIdentity.email) {
         lastObservedEmail = beforeIdentity.email;
+        // Report identity before the quota RPC so turns during launch/switch are not left in a blind spot.
+        const mainKey = await reportObservationToMain({
+          email: beforeIdentity.email,
+          maskedEmail: beforeIdentity.maskedEmail,
+          tier: beforeIdentity.tier?.tier,
+          rawTierName: beforeIdentity.tier?.rawTierName,
+          observedAtMs: Date.now(),
+        });
+        if (myEpoch !== quotaEpoch) return null;
+        earlyAccountKey = mainKey || undefined;
+        if (earlyAccountKey) lastResolvedAccountKey = earlyAccountKey;
       }
 
       // Step 2: Fetch quota summary.
@@ -284,6 +296,11 @@ export async function fetchLiveQuota(force = false): Promise<LiveQuotaSummary | 
             lastObservedEmail = afterEmail;
             lastResolvedAccountKey = null;
             invalidateLiveQuotaCache();
+            await reportObservationToMain({
+              email: afterEmail,
+              maskedEmail: maskEmail(afterEmail),
+              observedAtMs: Date.now(),
+            });
             return null;
           }
         } catch {}
@@ -306,7 +323,7 @@ export async function fetchLiveQuota(force = false): Promise<LiveQuotaSummary | 
           weeklyClaude: summary.weeklyClaude,
         });
         if (myEpoch !== quotaEpoch) return null;
-        resolvedAccountKey = mainKey || hashAccountKey(beforeIdentity.email);
+        resolvedAccountKey = mainKey || earlyAccountKey || hashAccountKey(beforeIdentity.email);
         lastResolvedAccountKey = resolvedAccountKey || null;
       }
 
@@ -360,11 +377,31 @@ async function pollAccountIdentityChange(): Promise<void> {
       await reportObservationToMain({ loggedOut: true, observedAtMs: Date.now() });
       return;
     }
+    if (email && !lastObservedEmail) {
+      lastObservedEmail = email;
+      const mainKey = await reportObservationToMain({
+        email,
+        maskedEmail: maskEmail(email),
+        observedAtMs: Date.now(),
+      });
+      if (mainKey) lastResolvedAccountKey = mainKey;
+      void fetchLiveQuota(true);
+      return;
+    }
     if (email && lastObservedEmail && email !== lastObservedEmail) {
       lastObservedEmail = email;
       lastResolvedAccountKey = null;
       invalidateLiveQuotaCache();
       void fetchLiveQuota(true);
+      return;
+    }
+    if (email && lastObservedEmail && email === lastObservedEmail) {
+      const mainKey = await reportObservationToMain({
+        email,
+        maskedEmail: maskEmail(email),
+        observedAtMs: Date.now(),
+      });
+      if (mainKey && email === lastObservedEmail) lastResolvedAccountKey = mainKey;
     }
   } catch {}
 }

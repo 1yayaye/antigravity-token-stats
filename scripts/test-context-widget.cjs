@@ -271,6 +271,7 @@ console.log('PASS: resolveVerifiedContextLimit resolves verified tiers, live lim
 
 // --- Adaptive context limit & compaction sniffer ---
 assert.strictEqual(resolveContextLimit({ modelName: 'gemini-4-hydrogen', promptTokens: 266816 }).limitTokens, 512000);
+assert.strictEqual(resolveContextLimit({ modelName: 'gemini-4-helium', promptTokens: 100000 }).limitTokens, 512000);
 assert.strictEqual(resolveContextLimit({ modelName: 'gemini-pro-orchestrator-g1-pro', promptTokens: 100000 }).limitTokens, 512000);
 assert.strictEqual(resolveContextLimit({ modelName: 'orchestrator-carbon', promptTokens: 100000 }).limitTokens, 512000);
 assert.strictEqual(resolveContextLimit({ modelName: 'Orchestrator (Carbon)', promptTokens: 100000 }).limitTokens, 512000);

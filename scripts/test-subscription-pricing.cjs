@@ -97,6 +97,13 @@ for (const neonVariant of ['gemini-4-neon', 'gemini-4-neon-high', 'orchestrator-
   assert.equal(computeGenerationCostUsd(neonVariant, 1000000, 1000000, 1000000), 3.00 + 0.15 + 15.00);
 }
 
+// Gemini 4 Helium: $1.50 / $0.075 / $7.50 (pool: gemini)
+for (const heliumVariant of ['gemini-4-helium', 'gemini-4-helium-high', 'Gemini Helium (High)']) {
+  assert.equal(resolveOfficialModelId(heliumVariant), 'gemini-4-helium', `Expected ${heliumVariant} to resolve to gemini-4-helium`);
+  assert.equal(classifyQuotaPool(heliumVariant), 'gemini');
+  assert.equal(computeGenerationCostUsd(heliumVariant, 1000000, 1000000, 1000000), 1.50 + 0.075 + 7.50);
+}
+
 // Removed Gemini 4 Argon: no longer in official pricing table ($0)
 assert.equal(resolveOfficialModelId('gemini-4-argon-high'), null);
 assert.equal(computeGenerationCostUsd('gemini-4-argon-high', 1000000, 1000000, 1000000), 0);

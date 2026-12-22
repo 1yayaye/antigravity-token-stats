@@ -151,7 +151,6 @@ const en = {
   accountLastObserved: 'Last seen',
   accountAliasPlaceholder: 'Add alias (e.g. Pro-A)',
   accountAliasSave: 'Save',
-  accountUnattributedHint: 'Excludes unattributed legacy usage in this cycle; fully accurate after next reset',
   accountSnapshotsEmpty: 'No accounts recorded yet',
   accountSnapshotsNote: 'Read-only local snapshots (no background polling)',
 };

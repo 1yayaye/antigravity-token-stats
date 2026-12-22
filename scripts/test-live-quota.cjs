@@ -45,6 +45,7 @@ function setup(options = {}) {
   const cloudCodeService = {
     retrieveUserQuotaSummary: async (arg) => {
       calls++;
+      if (options.onQuotaRpc) return options.onQuotaRpc(arg);
       if (arg !== undefined && typeof arg !== 'boolean') {
         throw new Error('expected boolean, got object');
       }
@@ -228,6 +229,55 @@ test('parseQuotaSummaryResponse parses top-level buckets without groups', async 
   });
   assert.equal(topLevelOnly?.weeklyGemini?.remainingFraction, 0.75);
   assert.equal(parseQuotaSummaryResponse({}), null);
+});
+
+test('fetchLiveQuota reports identity before quota RPC and reports switched afterEmail immediately', async () => {
+  const events = [];
+  let statusCall = 0;
+  const custom = setup({
+    authService: {
+      _lsClient: {
+        getUserStatus: async () => {
+          statusCall++;
+          return {
+            userStatus: {
+              email: statusCall === 1 ? 'first@example.com' : 'second@example.com',
+              userTier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+            },
+          };
+        },
+      },
+    },
+    onQuotaRpc: async () => {
+      events.push('quota-rpc');
+      return {
+        buckets: [
+          { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTime: '2026-12-30T00:00:00Z' },
+        ],
+      };
+    },
+  });
+  try {
+    global.window.__ANTIGRAVITY_SYNC_BRIDGE__ = {
+      requestSync: async payload => {
+        if (payload?.action === 'account-observe') {
+          events.push(`observe:${payload.observation?.email}:${payload.observation?.weeklyGemini ? 'quota' : 'identity'}`);
+          return { success: true, accountKey: payload.observation?.email === 'first@example.com' ? 'key-first' : 'key-second' };
+        }
+        return { success: true };
+      },
+    };
+    const res = await custom.fetchLiveQuota(true);
+    assert.equal(res, null);
+    assert.deepEqual(events, [
+      'observe:first@example.com:identity',
+      'quota-rpc',
+      'observe:second@example.com:identity',
+    ]);
+  } finally {
+    delete global.window.__ANTIGRAVITY_SYNC_BRIDGE__;
+    custom.dispose();
+  }
 });
 
 (async () => {

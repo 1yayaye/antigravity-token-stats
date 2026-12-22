@@ -53,6 +53,7 @@ const readSingleSession = aggregate?.readSingleSession ?? null;
 const recordAccountObservation = aggregate?.recordAccountObservation ?? null;
 const setAccountAlias = aggregate?.setAccountAlias ?? null;
 const getAccountsStateSnapshot = aggregate?.getAccountsStateSnapshot ?? null;
+const flushAttributionStores = aggregate?.flushAttributionStores ?? null;
 const contract = loadModuleRelative(['./injection-contract.cjs', '../../../src/injection-contract.cjs']);
 
 const { app, BrowserWindow, webContents, ipcMain } = electron || {};
@@ -70,6 +71,7 @@ const pendingSessionIds = new Set();
 let sessionTimer = null;
 const hookedWindows = new WeakSet();
 const injectedSwarmFrames = new WeakSet();
+let quitHookRegistered = false;
 let currentUiLanguage = (() => {
   try {
     const saved = readPreferences()?.ui?.language;
@@ -628,7 +630,7 @@ function init() {
         }
         try {
           const res = recordAccountObservation(payload.observation);
-          if (!res.ignored && res.state) {
+          if (!res.ignored && res.state && (res.changed || res.snapshotChanged !== false)) {
             broadcastAccountsState(res.state);
           }
           if (res.changed) {
@@ -726,6 +728,13 @@ function init() {
   } else if (typeof app.whenReady === 'function') {
     app.whenReady().then(() => {
       getAllCandidateWebContents().forEach(hookWindow);
+    });
+  }
+
+  if (!quitHookRegistered && typeof app.on === 'function') {
+    quitHookRegistered = true;
+    app.on('before-quit', () => {
+      try { flushAttributionStores?.(); } catch {}
     });
   }
 

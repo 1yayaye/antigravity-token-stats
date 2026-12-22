@@ -342,6 +342,110 @@ async function runTests() {
     passed++;
   }
 
+  // Test 4: v1 -> v2 migration, Strategy A timeline heartbeats, restart non-bridging, three-state logout, out-of-order rejection, snapshotChanged
+  {
+    agg.resetAttributionRuntimeState();
+    const v1AttrPath = path.join(tempDir, 'attribution-v1.json');
+    const v1DataDir = path.join(tempDir, 'ag-v1');
+    const v1ConvDir = path.join(v1DataDir, 'conversations');
+    const v1CachePath = path.join(tempDir, 'cache-v1.json');
+    fs.mkdirSync(v1ConvDir, { recursive: true });
+    process.env.ANTIGRAVITY_ATTRIBUTION_PATH = v1AttrPath;
+    process.env.ANTIGRAVITY_STATS_CACHE_PATH = v1CachePath;
+
+    const v1Salt = '0123456789abcdef0123456789abcdef';
+    fs.writeFileSync(v1AttrPath, JSON.stringify({
+      version: 1,
+      salt: v1Salt,
+      accounts: { legacy_acc: { accountKey: 'legacy_acc', maskedEmail: 'le***@example.com', tier: 'pro' } },
+      generations: { 'old-sess': { '0': 'legacy_acc' } },
+    }), 'utf8');
+
+    const nowBase = Date.now() - 120_000;
+    const t0 = Math.floor(nowBase / 1000) * 1000;
+    const tBeat = t0 + 30_000;
+    const tGap = t0 + 45_000; // in unobserved restart gap
+    const tRestart = t0 + 60_000;
+    const tLogout = t0 + 70_000;
+    const tLogoutEnd = t0 + 80_000;
+    const tB = t0 + 90_000;
+
+    // 1. First observation migrates v1 -> v2 while preserving salt/accounts/generations
+    const obsA0 = agg.recordAccountObservation({ email: 'a@example.com', tier: 'pro', observedAtMs: t0 }, v1DataDir);
+    assert.equal(obsA0.changed, true);
+    assert.equal(obsA0.snapshotChanged, true);
+    const migrated = JSON.parse(fs.readFileSync(v1AttrPath, 'utf8'));
+    assert.equal(migrated.version, 2);
+    assert.equal(migrated.salt, v1Salt);
+    assert.equal(migrated.generations['old-sess']['0'], 'legacy_acc');
+    assert.ok(!JSON.stringify(migrated).includes('a@example.com'));
+
+    // 2. Heartbeat with identical identity/tier/quota returns snapshotChanged: false
+    const obsABeat = agg.recordAccountObservation({ email: 'a@example.com', tier: 'pro', observedAtMs: tBeat }, v1DataDir);
+    assert.equal(obsABeat.changed, false);
+    assert.equal(obsABeat.snapshotChanged, false);
+
+    // 3. Quota change on same account returns snapshotChanged: true
+    const obsAQuota = agg.recordAccountObservation({
+      email: 'a@example.com',
+      tier: 'pro',
+      observedAtMs: tBeat + 1_000,
+      weeklyGemini: { displayName: 'Gemini', bucketId: 'gemini-weekly', remainingFraction: 0.8, usedFraction: 0.2, resetTime: new Date(tBeat + 86400000).toISOString() },
+    }, v1DataDir);
+    assert.equal(obsAQuota.changed, false);
+    assert.equal(obsAQuota.snapshotChanged, true);
+
+    // 4. Simulated restart: same account observed again at tRestart MUST NOT bridge (tBeat+1s, tRestart)
+    agg.resetAttributionRuntimeState();
+    const obsARestart = agg.recordAccountObservation({ email: 'a@example.com', tier: 'pro', observedAtMs: tRestart }, v1DataDir);
+    assert.equal(obsARestart.accountKey, obsA0.accountKey);
+    // Out-of-order observation 300ms earlier must be rejected strictly
+    const obsStale = agg.recordAccountObservation({ email: 'b@example.com', tier: 'pro', observedAtMs: tRestart - 300 }, v1DataDir);
+    assert.equal(obsStale.ignored, true);
+    assert.equal(obsStale.accountKey, obsA0.accountKey);
+
+    // 5. Logout interval [tLogout, tLogoutEnd) blocks active-account fallback after B logs in
+    agg.recordAccountObservation({ loggedOut: true, observedAtMs: tLogout }, v1DataDir);
+    agg.recordAccountObservation({ loggedOut: true, observedAtMs: tLogoutEnd }, v1DataDir);
+    const obsB = agg.recordAccountObservation({ email: 'b@example.com', tier: 'pro', observedAtMs: tB }, v1DataDir);
+    assert.notEqual(obsB.accountKey, obsA0.accountKey);
+
+    // Write session BEFORE reset/rescan to test timeline lookup across restart
+    agg.resetAttributionRuntimeState();
+    if (fs.existsSync(v1CachePath)) fs.rmSync(v1CachePath, { force: true });
+
+    const makeSess = (sid, rows) => {
+      const dbPath = path.join(v1ConvDir, `${sid}.db`);
+      const db = new DatabaseSync(dbPath);
+      db.exec('CREATE TABLE gen_metadata (idx INTEGER, data BLOB);');
+      db.exec('CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_payload BLOB, metadata BLOB);');
+      const insGen = db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)');
+      const insStep = db.prepare('INSERT INTO steps (idx, step_type, step_payload, metadata) VALUES (?, ?, ?, ?)');
+      for (const r of rows) {
+        insGen.run(r.idx, encodeGenMetadataBlob('gemini-4-neon', r.inputTokens, r.outputTokens));
+        insStep.run(r.idx, 15, null, encodeStepMetadataTimestamp(r.tsMs));
+      }
+      db.close();
+    };
+    makeSess('tl-sess', [
+      { idx: 0, inputTokens: 100000, outputTokens: 10000, tsMs: t0 + 10_000 },      // inside A [t0, tBeat+1s) -> A
+      { idx: 1, inputTokens: 100000, outputTokens: 10000, tsMs: tGap },             // in restart gap -> unattributed
+      { idx: 2, inputTokens: 100000, outputTokens: 10000, tsMs: tLogout + 2_000 },  // inside logout [tLogout, tLogoutEnd) -> unattributed even when B is active
+      { idx: 3, inputTokens: 100000, outputTokens: 10000, tsMs: tRestart },         // single-observation second (no heartbeat) -> A
+    ]);
+    // Set B active again right before scanning to prove logout segment blocks fallback to B
+    agg.recordAccountObservation({ email: 'b@example.com', tier: 'pro', observedAtMs: tB + 5_000 }, v1DataDir);
+    const tlStats = agg.computeStats(true, v1DataDir);
+    agg.flushAttributionStores();
+    const attrAfter = JSON.parse(fs.readFileSync(v1AttrPath, 'utf8'));
+    assert.equal(attrAfter.generations['tl-sess']?.['0'], obsA0.accountKey, 'Row inside pre-restart A segment should attribute to A');
+    assert.equal(attrAfter.generations['tl-sess']?.['1'], undefined, 'Row inside unobserved restart gap must stay unattributed');
+    assert.equal(attrAfter.generations['tl-sess']?.['2'], undefined, 'Row inside logged-out segment must stay unattributed');
+    assert.equal(attrAfter.generations['tl-sess']?.['3'], obsA0.accountKey, 'Row at single-observation second (without heartbeat) should attribute to A');
+    assert.ok(tlStats.activity.costTimeline.some(e => e.accountKey === obsA0.accountKey), 'costTimeline should carry recovered A entry');
+    passed++;
+  }
+
   console.log(`✅ All ${passed} account attribution & anti-mixing tests passed!`);
 }
 

@@ -154,7 +154,6 @@ export const zhTranslations: Record<string, string> = {
   accountLastObserved: '上次观测',
   accountAliasPlaceholder: '输入备注（如 Pro 主号）',
   accountAliasSave: '保存',
-  accountUnattributedHint: '已排除本周期未归属历史消耗，下周重置后完全精准',
   accountSnapshotsEmpty: '暂未记录到账号',
   accountSnapshotsNote: '仅展示上次登录的本地只读快照，不后台轮询',
 };
