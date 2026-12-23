@@ -470,13 +470,30 @@ export function initAntigravitySettingsInjector() {
     setClassFlag(statsBtn, 'hover:bg-sidebar-muted', !active);
     const icon = statsBtn.querySelector('svg');
     const label = statsBtn.querySelector('span');
-    for (const el of [icon, label]) {
+    for (const [el, inactiveColor] of [
+      [icon, 'text-muted-foreground'],
+      [label, 'text-secondary-foreground'],
+    ] as const) {
       if (!el) continue;
       setClassFlag(el, 'text-foreground', active);
-      setClassFlag(el, 'text-muted-foreground', !active);
+      setClassFlag(el, inactiveColor, !active);
       setClassFlag(el, 'group-hover/nav-item:text-foreground', !active);
       setClassFlag(el, 'group-hover:text-foreground', !active);
     }
+  };
+
+  const findSettingsSplit = (modal: HTMLElement, anchor: HTMLElement) => {
+    let curr: HTMLElement | null = anchor.parentElement;
+    while (curr && curr !== modal) {
+      const p: HTMLElement | null = curr.parentElement;
+      if (p && p.children.length === 2 && p.children[0].contains(anchor)) {
+        if (p.offsetWidth > 400 || (p.children[1] as HTMLElement).offsetWidth > 300) {
+          return { splitContainer: p, rightContentPanel: p.children[1] as HTMLElement };
+        }
+      }
+      curr = p;
+    }
+    return { splitContainer: null as HTMLElement | null, rightContentPanel: null as HTMLElement | null };
   };
 
   const scanAndInject = () => {
@@ -484,15 +501,27 @@ export function initAntigravitySettingsInjector() {
       if (!btn.isConnected) navRestoreListeners.delete(btn);
     }
 
-    // 1. Hook into Settings Modal tabs
+    // 1. Hook into Settings Modal tabs (prefer Usage in 2.43+, fallback to Models)
     const modal = document.querySelector('.settings-modal-container') as HTMLElement | null;
     if (modal) {
-      const modelsBtn = Array.from(modal.querySelectorAll('button')).find((b) => {
-        if (b.getAttribute('data-testid') === 'settings-nav-item-Models') return true;
-        const text = (b.innerText || '').trim();
-        return text === 'Models' || text === 'Models & Usage' || text === '模型' || text === '模型配置' || text === '模型与用量';
-      });
-      if (modelsBtn && !modal.querySelector('#antigravity-stats-nav-btn')) {
+      const allButtons = Array.from(modal.querySelectorAll('button'));
+      const scopedNavButtons = allButtons.filter((b) => b.closest?.('[class*="group/nav-item"]'));
+      const fallbackButtons = scopedNavButtons.length > 0 ? scopedNavButtons : allButtons;
+      const usageBtn =
+        allButtons.find((b) => b.getAttribute('data-testid') === 'settings-nav-item-Usage') ||
+        fallbackButtons.find((b) => {
+          const text = (b.innerText || '').trim();
+          return text === 'Usage' || text === '用量';
+        });
+      const modelsBtn =
+        usageBtn ||
+        allButtons.find((b) => b.getAttribute('data-testid') === 'settings-nav-item-Models') ||
+        fallbackButtons.find((b) => {
+          const text = (b.innerText || '').trim();
+          return text === 'Models' || text === 'Models & Usage' || text === '模型' || text === '模型配置' || text === '模型与用量';
+        });
+      let statsBtn = modal.querySelector('#antigravity-stats-nav-btn') as HTMLElement | null;
+      if (modelsBtn && !statsBtn) {
         // Antigravity 2.42+ wraps each desktop nav button in `div.group/nav-item.mx-2`;
         // insert as a sibling item in the section list so Usage Stats doesn't nest inside Models.
         const modelsItem = (modelsBtn.closest?.('[class*="group/nav-item"]') as HTMLElement | null) || modelsBtn;
@@ -502,7 +531,7 @@ export function initAntigravitySettingsInjector() {
         }
         const isWrappedNav = modelsItem !== modelsBtn;
 
-        const statsBtn = document.createElement('button');
+        statsBtn = document.createElement('button');
         statsBtn.id = 'antigravity-stats-nav-btn';
         statsBtn.type = 'button';
         statsBtn.className = 'flex items-center gap-1.5 group w-full px-2 py-1 rounded-lg cursor-pointer border-none text-left transition-all outline-none hover:bg-sidebar-muted';
@@ -512,7 +541,7 @@ export function initAntigravitySettingsInjector() {
             <line x1="12" y1="20" x2="12" y2="4"></line>
             <line x1="6" y1="20" x2="6" y2="14"></line>
           </svg>
-          <span class="transition-colors select-none truncate flex-1 text-muted-foreground group-hover/nav-item:text-foreground group-hover:text-foreground">Usage Stats</span>
+          <span class="transition-colors select-none truncate flex-1 text-secondary-foreground group-hover/nav-item:text-foreground group-hover:text-foreground">Usage Stats</span>
         `;
 
         // Final verification before insertion (prevent async React re-renders)
@@ -530,22 +559,6 @@ export function initAntigravitySettingsInjector() {
           modelsBtn.after(statsBtn);
         }
 
-        // Accurately locate the true global two-column split container in the Settings modal (width > 400px)
-        let splitContainer: HTMLElement | null = null;
-        let rightContentPanel: HTMLElement | null = null;
-        let curr: HTMLElement | null = parent;
-        while (curr && curr !== modal) {
-          const p: HTMLElement | null = curr.parentElement;
-          if (p && p.children.length === 2 && p.children[0].contains(modelsBtn)) {
-            if (p.offsetWidth > 400 || (p.children[1] as HTMLElement).offsetWidth > 300) {
-              splitContainer = p;
-              rightContentPanel = p.children[1] as HTMLElement;
-              break;
-            }
-          }
-          curr = p;
-        }
-
         statsBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -555,16 +568,22 @@ export function initAntigravitySettingsInjector() {
             if (btn.classList.contains('bg-sidebar-secondary')) {
               btn.classList.remove('bg-sidebar-secondary');
               btn.classList.add('hover:bg-sidebar-muted');
+              const icon = btn.querySelector('svg');
+              if (icon) {
+                icon.classList.remove('text-foreground');
+                icon.classList.add('text-muted-foreground');
+              }
               const span = btn.querySelector('span');
               if (span) {
                 span.classList.remove('text-foreground');
-                span.classList.add('text-muted-foreground');
+                span.classList.add('text-secondary-foreground');
               }
             }
           });
-          setStatsNavButtonActive(statsBtn, true);
+          setStatsNavButtonActive(statsBtn!, true);
 
-          // Swap right content with Stats view
+          // Resolve split container lazily so remounts in 2.43+ never leave stale closures
+          const { splitContainer, rightContentPanel } = findSettingsSplit(modal, statsBtn!);
           if (rightContentPanel && splitContainer) {
             const overlayScrollbar = rightContentPanel.querySelector('[data-testid="overlay-scrollbar"]');
             const viewport = (overlayScrollbar
@@ -608,16 +627,30 @@ export function initAntigravitySettingsInjector() {
             }
           }
         });
+      }
 
-        // Restore rightContentPanel when other tabs clicked — rebound (not stacked) on
-        // every re-injection so each host button keeps exactly one live-closure handler.
+      // Bind restore listeners only to host nav buttons (never inside the Stats panel or
+      // unrelated right-pane controls) on every scan so late-mounted tabs also restore cleanly.
+      if (statsBtn) {
+        const activeStatsBtn = statsBtn;
+        // Avoid calling findSettingsSplit (which reads offsetWidth) when nav wrappers scope buttons directly.
+        const rightContentPanel = scopedNavButtons.length > 0 ? null : findSettingsSplit(modal, activeStatsBtn).rightContentPanel;
         modal.querySelectorAll('button').forEach((btn) => {
-          if (btn.id === 'antigravity-stats-nav-btn') return;
+          if (btn === activeStatsBtn || btn.id?.startsWith('antigravity-stats-')) return;
+          if (btn.closest?.('#antigravity-stats-settings-content')) return;
+          const isHostNavBtn = Boolean(btn.getAttribute('data-testid')?.startsWith('settings-nav-item-'));
+          const inNavWrapper = Boolean(btn.closest?.('[class*="group/nav-item"]'));
+          if (scopedNavButtons.length > 0) {
+            if (!isHostNavBtn && !inNavWrapper) return;
+          } else if (rightContentPanel?.contains(btn)) {
+            return;
+          }
           const previous = navRestoreListeners.get(btn);
           if (previous) btn.removeEventListener('click', previous);
           const restore = () => {
-            setStatsNavButtonActive(statsBtn, false);
+            setStatsNavButtonActive(activeStatsBtn, false);
 
+            const { splitContainer, rightContentPanel: liveRightPanel } = findSettingsSplit(modal, activeStatsBtn);
             const statsContainer = document.getElementById('antigravity-stats-settings-content');
             if (statsContainer) {
               const hostPanelsParent = statsContainer.parentElement;
@@ -627,8 +660,8 @@ export function initAntigravitySettingsInjector() {
                 hostPanelsParent.removeAttribute('data-ag-stats-active');
               }
             }
-            if (rightContentPanel) {
-              rightContentPanel.style.display = '';
+            if (liveRightPanel) {
+              liveRightPanel.style.display = '';
             }
           };
           btn.addEventListener('click', restore);

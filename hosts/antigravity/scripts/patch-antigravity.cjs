@@ -228,18 +228,6 @@ try {
     }
     log('   ✓ Copied loader, aggregate engine, proxy manager, and UI bundle into dist/antigravity-stats/');
 
-    // Record DX redirect
-    if (!options.skipDevRedirect) {
-      try {
-        const devBundleFile = options.devBundleFile || getDevBundlePathFile();
-        fs.mkdirSync(path.dirname(devBundleFile), { recursive: true });
-        fs.writeFileSync(devBundleFile, bundlePath, 'utf8');
-        log(`   ✓ Configured dev-bundle redirect: ${bundlePath}`);
-      } catch (e) {
-        log(`   ⚠️ Failed to set dev-bundle.path: ${e.message}`);
-      }
-    }
-
     // Repack asar
     log('[4/5] Repacking app.asar (unpacking chrome-devtools-mcp)...');
     const newAsarPath = path.join(tempDir, 'app.asar');
@@ -302,6 +290,18 @@ try {
         throw new Error(`Permission denied writing to ${asarPath}. If Antigravity is installed under Program Files, run the installer as Administrator.`);
       }
       throw err;
+    }
+
+    // Record DX redirect only after repack, validation, and atomic replace succeed.
+    if (!options.skipDevRedirect) {
+      try {
+        const devBundleFile = options.devBundleFile || getDevBundlePathFile();
+        fs.mkdirSync(path.dirname(devBundleFile), { recursive: true });
+        fs.writeFileSync(devBundleFile, bundlePath, 'utf8');
+        log(`   ✓ Configured dev-bundle redirect: ${bundlePath}`);
+      } catch (e) {
+        log(`   ⚠️ Failed to set dev-bundle.path: ${e.message}`);
+      }
     }
 
     const shouldInstallProxy = options.withProxy !== false && !process.argv.includes('--no-proxy');

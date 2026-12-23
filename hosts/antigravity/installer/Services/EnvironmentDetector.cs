@@ -467,7 +467,7 @@ namespace AntiTokenSetup.Services
             return null;
         }
 
-        private static string TryGetProcessPath(int pid)
+        internal static string TryGetProcessPath(int pid)
         {
             IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (hProcess == IntPtr.Zero) return null;

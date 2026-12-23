@@ -1016,7 +1016,12 @@ function encodeFieldVarint(fieldNum, value) {
     sentinelView.setAttribute('data-testid', 'conversation-view');
     sentinelView.setAttribute('data-cascade-id', 'conversation');
 
-    global.MutationObserver = class { observe() {} disconnect() {} };
+    let observerCallback = null;
+    global.MutationObserver = class {
+      constructor(cb) { observerCallback = cb; }
+      observe() {}
+      disconnect() {}
+    };
     global.localStorage = { getItem: () => null, setItem: () => {} };
     global.navigator = { language: 'zh-CN' };
     global.document = {
@@ -1138,10 +1143,19 @@ function encodeFieldVarint(fieldNum, value) {
       node.setAttribute = (k, v) => { attrsMap.set(k, String(v)); origSetAttr(k, v); };
       node.getAttribute = (k) => (attrsMap.has(k) ? attrsMap.get(k) : null);
       node.removeAttribute = (name) => { attrsMap.delete(name); };
+      node.contains = (target) => {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      };
       node.closest = (sel) => {
         let cur = node;
         while (cur) {
           if (sel === '[class*="group/nav-item"]' && String(cur.className || '').includes('group/nav-item')) return cur;
+          if (sel === '#antigravity-stats-settings-content' && cur.id === 'antigravity-stats-settings-content') return cur;
           cur = cur.parentElement;
         }
         return null;
@@ -1180,6 +1194,13 @@ function encodeFieldVarint(fieldNum, value) {
     const leftPane = createSettingsNode('div');
     const navList = createSettingsNode('div');
     navList.className = 'flex flex-col gap-0.5';
+    // Place Usage BEFORE Models to verify Usage is preferred over Models in 2.43+
+    const usageItem = createSettingsNode('div');
+    usageItem.className = 'relative group/nav-item mx-2';
+    const usageBtn = createSettingsNode('button', 'Usage');
+    usageBtn.setAttribute('data-testid', 'settings-nav-item-Usage');
+    usageItem.appendChild(usageBtn);
+    navList.appendChild(usageItem);
     const modelsItem = createSettingsNode('div');
     modelsItem.className = 'relative group/nav-item mx-2';
     const modelsBtn = createSettingsNode('button', 'Models & Usage');
@@ -1194,6 +1215,8 @@ function encodeFieldVarint(fieldNum, value) {
     const scroller = createSettingsNode('div');
     const panelsContainer = createSettingsNode('div');
     panelsContainer.className = 'grow w-full';
+    const rightPaneBtn = createSettingsNode('button', 'Host Action');
+    panelsContainer.appendChild(rightPaneBtn);
     scroller.appendChild(panelsContainer);
     const overlayScrollbar = createSettingsNode('div');
     overlayScrollbar.setAttribute('data-testid', 'overlay-scrollbar');
@@ -1221,9 +1244,10 @@ function encodeFieldVarint(fieldNum, value) {
 
     standaloneMod.initAntigravitySettingsInjector();
     assert.strictEqual(modelsItem.children.length, 1, 'Usage Stats button must NOT nest inside Models group/nav-item wrapper');
-    assert.strictEqual(navList.children.length, 2, 'navList must gain a sibling nav item for Usage Stats');
+    assert.strictEqual(usageItem.children.length, 1, 'Usage Stats button must NOT nest inside Usage group/nav-item wrapper');
+    assert.strictEqual(navList.children.length, 3, 'navList must gain a sibling nav item for Usage Stats');
     const statsNavItem = navList.children[1];
-    assert.strictEqual(statsNavItem.id, 'antigravity-stats-nav-item');
+    assert.strictEqual(statsNavItem.id, 'antigravity-stats-nav-item', 'Usage Stats must insert right after Usage (before Models)');
     assert.ok(statsNavItem.classList.contains('group/nav-item') && statsNavItem.classList.contains('mx-2'));
     const statsBtn = statsNavItem.children[0];
     assert.strictEqual(statsBtn.id, 'antigravity-stats-nav-btn');
@@ -1231,10 +1255,54 @@ function encodeFieldVarint(fieldNum, value) {
     statsBtn.click();
     assert.ok(statsBtn.classList.contains('bg-sidebar-secondary'), 'Clicking Usage Stats activates nav button');
     assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), 'true');
-    modelsBtn.click();
-    assert.ok(!statsBtn.classList.contains('bg-sidebar-secondary'), 'Clicking Models & Usage deactivates Usage Stats button');
+
+    // Simulate a late MutationObserver scan after Stats UI mounts id-less inner buttons
+    const statsContent = docBody.querySelector('#antigravity-stats-settings-content');
+    assert.ok(statsContent, 'Stats content container must be mounted');
+    // A host nav button with a generated id (no settings-nav-item-* testid) inside group/nav-item must still restore.
+    const generatedIdItem = createSettingsNode('div');
+    generatedIdItem.className = 'relative group/nav-item mx-2';
+    const generatedIdBtn = createSettingsNode('button', 'Appearance');
+    generatedIdBtn.id = 'radix-:r1:';
+    generatedIdItem.appendChild(generatedIdBtn);
+    navList.appendChild(generatedIdItem);
+    const innerIdlessBtn = createSettingsNode('button', 'Refresh');
+    statsContent.appendChild(innerIdlessBtn);
+    assert.ok(observerCallback, 'MutationObserver callback must be registered for late-mount scan tests');
+    const origSetTimeout = global.setTimeout;
+    const origClearTimeout = global.clearTimeout;
+    global.setTimeout = (fn) => { fn(); return 0; };
+    global.clearTimeout = () => {};
+    try {
+      observerCallback([{ addedNodes: [innerIdlessBtn, generatedIdItem] }]);
+    } finally {
+      global.setTimeout = origSetTimeout;
+      global.clearTimeout = origClearTimeout;
+    }
+    innerIdlessBtn.click();
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), 'true', 'Clicking id-less button inside Stats panel must NOT unmount Stats');
+    assert.ok(statsBtn.classList.contains('bg-sidebar-secondary'), 'Stats nav button must stay active after inner button click');
+    rightPaneBtn.click();
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), 'true', 'Clicking id-less button in right pane must NOT unmount Stats');
+    generatedIdBtn.click();
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), null, 'Clicking host nav button with generated id must restore Settings pane');
+    statsBtn.click();
+
+    usageBtn.click();
+    assert.ok(!statsBtn.classList.contains('bg-sidebar-secondary'), 'Clicking Usage deactivates Usage Stats button');
     assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), null);
-    console.log('PASS: v2.42.0 Settings nav wrapper injection and tab switching verified');
+    statsBtn.click();
+    modelsBtn.click();
+    assert.ok(!statsBtn.classList.contains('bg-sidebar-secondary'), 'Clicking Models deactivates Usage Stats button');
+    assert.strictEqual(panelsContainer.getAttribute('data-ag-stats-active'), null);
+
+    // Fallback check: Models-only modal (2.42 DOM without Usage tab)
+    navList.children = [modelsItem];
+    modelsItem.parentElement = navList;
+    standaloneMod.initAntigravitySettingsInjector();
+    assert.strictEqual(navList.children.length, 2, 'Models-only modal must inject Usage Stats sibling');
+    assert.strictEqual(navList.children[1].id, 'antigravity-stats-nav-item', 'Models-only modal must insert Usage Stats after Models');
+    console.log('PASS: v2.42/v2.43 Settings nav wrapper injection, inner button safety, and fallback verified');
   } finally {
     if (savedWindow === undefined) delete global.window; else global.window = savedWindow;
     if (savedDocument === undefined) delete global.document; else global.document = savedDocument;

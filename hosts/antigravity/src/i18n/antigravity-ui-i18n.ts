@@ -36,7 +36,9 @@ function lookupTranslation(trimmed: string): string | undefined {
   if (Object.hasOwn(dict.exactMap, trimmed)) return dict.exactMap[trimmed];
   if (!cachedExactLower) {
     cachedExactLower = Object.fromEntries(
-      Object.entries(dict.exactMap).map(([en, zh]) => [en.toLowerCase(), zh])
+      Object.entries(dict.exactMap)
+        .filter(([en]) => en.includes(' '))
+        .map(([en, zh]) => [en.toLowerCase(), zh])
     );
   }
   const lower = trimmed.toLowerCase();
@@ -138,6 +140,11 @@ export class AntigravityUITranslator {
     const excluded = this.excludedSelectorCombined;
     if (!excluded) return false;
     try {
+      // Bare text nodes directly inside .line-content bypass `.line-content > :not(button)`
+      // because parentElement is .line-content itself, while button text has parentElement <button>.
+      if (node.nodeType === Node.TEXT_NODE && el.matches('.file-viewer-root .line-content')) {
+        return true;
+      }
       if (el.matches(excluded)) return true;
       if (el.closest(excluded)) return true;
     } catch {

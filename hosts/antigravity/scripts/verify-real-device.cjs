@@ -73,31 +73,41 @@ async function main() {
         console.log('[Test 1] Opening Settings -> Usage Stats...');
         const openedSettings = await sendCommand('Runtime.evaluate', {
           expression: `(() => {
-            if (document.querySelector('.settings-modal-container')) return false;
+            if (document.querySelector('.settings-modal-container')) return 'open';
             const settingsBtn = Array.from(document.querySelectorAll('button'))
               .find(b => (b.getAttribute('data-testid') || '').includes('settings'));
             if (settingsBtn) {
               settingsBtn.click();
-              return true;
+              return 'clicked';
             }
-            return false;
+            return 'missing';
           })()`,
           returnByValue: true
         });
-        if (openedSettings) {
-          await new Promise(r => setTimeout(r, 400));
+        if (openedSettings === 'missing') {
+          throw new Error('Settings button not found and Settings modal is closed');
         }
 
-        await sendCommand('Runtime.evaluate', {
-          expression: `(() => {
-            const navBtn = document.getElementById('antigravity-stats-nav-btn');
-            if (navBtn) {
-              navBtn.click();
-            } else {
-              console.warn('[TokenStats] Usage Stats nav button not found — is the Settings modal open?');
+        // Wait with a wall-clock deadline for MutationObserver to inject the Usage Stats nav button
+        const clickedNav = await sendCommand('Runtime.evaluate', {
+          expression: `(async () => {
+            const deadline = Date.now() + 3000;
+            while (Date.now() < deadline) {
+              const navBtn = document.getElementById('antigravity-stats-nav-btn');
+              if (navBtn) {
+                navBtn.click();
+                return true;
+              }
+              await new Promise(r => setTimeout(r, 100));
             }
-          })()`
+            return false;
+          })()`,
+          awaitPromise: true,
+          returnByValue: true
         });
+        if (!clickedNav) {
+          throw new Error('Usage Stats nav button (#antigravity-stats-nav-btn) did not appear in Settings modal');
+        }
 
         // Wait 1.5s for the view and live quota fetch to render
         await new Promise(r => setTimeout(r, 1500));

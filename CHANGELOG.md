@@ -2,6 +2,29 @@
 
 All notable changes to Antigravity Token Stats will be documented in this file.
 
+## [1.10.3] - 2026-12-23
+
+### Added
+- **Installer Auto-Close & Foreground Handoff (`hosts/antigravity/installer/UI/MainForm.cs`, `hosts/antigravity/installer/Services/EnvironmentDetector.cs`)**:
+  - Updated the desktop installer checkbox to `Launch & close when done` (`完成后启动并自动关闭`). After installing/updating or updating the proxy, the installer waits up to 10 seconds for `Antigravity.exe` to present a visible main window (reusing `EnvironmentDetector.TryGetProcessPath` for cross-elevation safety), hands off foreground focus if the installer is still foreground, and closes silently without a blocking completion popup.
+  - Added cancellation and disposal safety (`_closeCts` cancelled after `base.OnFormClosing(e)` when not cancelled, `IsDisposed`/`Disposing` guards before launching and closing, `ObjectDisposedException` guard on `WaitHandle.WaitOne`), disabled `_chkLaunchAfter` while busy, and surfaced warnings instead of silently closing on launch failure or 10-second timeout.
+- **Antigravity 2.43.0 Settings & UI Localization (`hosts/antigravity/src/standalone.tsx`, `hosts/antigravity/src/i18n/antigravity-ui-dict.ts`, `hosts/antigravity/src/i18n/antigravity-ui-i18n.ts`)**:
+  - Preferred `Usage` (`settings-nav-item-Usage`) over `Models` when injecting the `Usage Stats` nav item inside Antigravity 2.43.0 Settings, and refreshed inactive label styling.
+  - Expanded Chinese dictionary coverage for Antigravity 2.43.0 (file viewer actions/folding, Plugins & Customizations UI, theme pickers, quota refresh, and dynamic labels), standardized `credits` phrasing to `抵扣积分`, tightened the `Close <file>` pattern to match dotfiles while rejecting numeric/version strings, and moved sentence-case multi-word lookup to a single source in `antigravity-ui-i18n.ts`.
+
+### Fixed
+- **Settings Restore Listener Scoping (`hosts/antigravity/src/standalone.tsx`, `scripts/test-audit-fixes.cjs`)**:
+  - Scoped `navRestoreListeners` to left-pane host nav buttons (excluding `#antigravity-stats-settings-content`, `antigravity-stats-*` IDs, and right-pane buttons) so clicking id-less controls inside the Stats panel no longer unmounts the dashboard while host nav buttons with generated IDs still restore Settings cleanly.
+  - Deferred `findSettingsSplit()` to the non-wrapped legacy fallback branch to avoid unnecessary `offsetWidth` reflows on `MutationObserver` scans.
+- **File Viewer Code Exclusion & Lowercase Single-Word Guard (`hosts/antigravity/src/i18n/antigravity-ui-i18n.ts`, `hosts/antigravity/src/i18n/antigravity-ui-dict.ts`, `scripts/test-i18n-engine.cjs`)**:
+  - Excluded bare text nodes directly inside `.file-viewer-root .line-content` while keeping inline `<button>` controls translatable, and restricted case-insensitive exact lookups to multi-word phrases so lowercase single words in code/prose stay untouched.
+- **Patcher & Verification Scripts (`hosts/antigravity/scripts/patch-antigravity.cjs`, `hosts/antigravity/scripts/run-device-acceptance.cjs`, `hosts/antigravity/scripts/verify-real-device.cjs`, `scripts/test-integration.cjs`)**:
+  - Moved the `dev-bundle.path` redirect write until after ASAR repack, verification, and atomic replacement, with a negative failure test in `scripts/test-integration.cjs`.
+  - Tightened `run-device-acceptance.cjs` nav button scoping and surfaced full `exceptionDetails.exception.description` errors on CDP eval failures; removed redundant renderer warning logging in `verify-real-device.cjs`.
+
+### Release Notes (补充说明)
+- **Scope**: Release asset `antigravity-token-stats-v1.10.3-setup.exe` targets **Antigravity Desktop only**.
+
 ## [1.10.2] - 2026-12-22
 
 ### Fixed

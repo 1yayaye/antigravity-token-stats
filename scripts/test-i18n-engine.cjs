@@ -64,7 +64,7 @@ console.log('PASS: Critical code block and chat content exclusion selectors veri
 
 // 2b. Terms that must stay English (see the antigravity-ui-dict.ts header comment)
 const keepEnglish = [
-  'Skills', 'Rules', 'MCP Servers', 'Plugins', 'Hooks', 'Walkthrough',
+  'Skills', 'Rules', 'MCP Servers', 'Hooks', 'Walkthrough',
   'Low', 'Medium', 'High', 'Extra High', 'Error', 'New',
   'Google AI Pro', 'Google AI Ultra',
   'Artifacts', 'Artifact', 'Code Diff', 'Tokens', 'Review', 'Turbo', 'Tab'
@@ -74,11 +74,7 @@ for (const term of keepEnglish) {
   assert(!mapping.test(dictSource), `${term} must stay English (no Chinese mapping)`);
 }
 
-// 2c. Sentence-case lookup so variants like "New conversation" still translate
-assert(dictSource.includes('UI_EXACT_MAP_LOWER'), 'Dictionary must expose a sentence-case lookup');
-assert(dictSource.includes('export function lookupTranslation'), 'Dictionary must export lookupTranslation');
-
-// 2d. Ambiguous Chinese values must stay limited to the known, documented pairs
+// 2c. Ambiguous Chinese values must stay limited to the known, documented pairs
 const pairs = [...dictSource.matchAll(/^\s*'((?:[^'\\]|\\.)*)':\s*'((?:[^'\\]|\\.)*)',?$/gm)];
 assert(pairs.length > 150, `Dictionary should keep its entries (found ${pairs.length})`);
 const seenChinese = new Map();
@@ -123,12 +119,7 @@ global.window[contract.WINDOW_ZH_PACK] = {
 const engine = new AntigravityUITranslator();
 
 function testTranslate(trimmed) {
-  const exact = dict.lookupTranslation(trimmed);
-  if (exact) return exact;
-  for (const rule of dict.UI_DYNAMIC_RULES) {
-    if (rule.pattern.test(trimmed)) return trimmed.replace(rule.pattern, rule.replace);
-  }
-  return null;
+  return engine.translateText(trimmed);
 }
 
 assert.strictEqual(testTranslate('Thought for 12.3s'), '已思考 12.3 秒');
@@ -190,10 +181,68 @@ assert.strictEqual(testTranslate('Preferences'), '偏好设置');
 assert.strictEqual(testTranslate('Agent'), '智能体功能');
 assert.strictEqual(testTranslate('System'), '系统');
 assert.strictEqual(testTranslate('Models & Usage'), '模型与用量');
+assert.strictEqual(testTranslate('Configure model selection, orchestrator routing, and API keys.'), '配置模型选择、编排器路由与 API 密钥。');
+assert.strictEqual(testTranslate('Manage your plan, model quota, and credits.'), '管理您的订阅计划、模型配额与抵扣积分。');
+assert.strictEqual(testTranslate('Light'), '浅色');
+assert.strictEqual(testTranslate('Dark'), '深色');
+assert.strictEqual(testTranslate('Background color picker'), '背景色取色器');
+assert.strictEqual(testTranslate('Toggle Word Wrap (Alt+Z)'), '切换自动换行 (Alt+Z)');
+assert.strictEqual(testTranslate('Enable Word Wrap (Alt+Z)'), '开启自动换行 (Alt+Z)');
+assert.strictEqual(testTranslate('Disable Word Wrap (Alt+Z)'), '关闭自动换行 (Alt+Z)');
+assert.strictEqual(testTranslate('Refresh'), '刷新');
+assert.strictEqual(testTranslate('Download File'), '下载文件');
+assert.strictEqual(testTranslate('Show in File Explorer'), '在文件资源管理器中显示');
+assert.strictEqual(testTranslate('Refresh plan and quota'), '刷新计划与配额');
+assert.strictEqual(testTranslate('Delete agent'), '删除智能体');
+assert.strictEqual(testTranslate('Close standalone.tsx'), '关闭 standalone.tsx');
+assert.strictEqual(testTranslate('Close match'), null, 'Close catch-all must not translate prose');
+assert.strictEqual(testTranslate('Close all'), null, 'Close catch-all must not translate generic phrases');
+assert.strictEqual(testTranslate('Close issue #123'), null, 'Close catch-all must not translate issue titles');
+assert.strictEqual(testTranslate('Fold lines 10-18'), '折叠第 10-18 行');
+assert.strictEqual(testTranslate('Unfold lines 10-18'), '展开第 10-18 行');
+assert.strictEqual(
+  dict.UI_DYNAMIC_RULES.filter((r) => r.pattern.test('Unfold lines 10-18')).length,
+  1,
+  'Unfold lines rule must not be duplicated/shadowed'
+);
+assert(dict.EXCLUSION_SELECTORS.includes('.file-viewer-root .line-content > :not(button)'), 'File viewer line content must be excluded except inline action buttons');
+assert(dict.EXCLUSION_SELECTORS.includes('.file-viewer-root table'), 'File viewer CSV/TSV tables must be excluded from translation');
+assert(!dict.EXCLUSION_SELECTORS.includes('.file-viewer-root .line-content'), 'Gutter comment button inside .line-content must remain translatable');
 assert.strictEqual(testTranslate('Keyboard Shortcuts'), '键盘快捷键');
 assert.strictEqual(testTranslate('Needs review'), '需要审核');
 assert.strictEqual(testTranslate('Show tool arguments'), '显示工具参数');
-assert.strictEqual(testTranslate('Plugins'), null, 'Plugins tab must stay English');
+assert.strictEqual(testTranslate('Plugins'), '插件');
+assert.strictEqual(testTranslate('Search plugins...'), '搜索插件…');
+assert.strictEqual(testTranslate('Added plugins sync with Antigravity remote.'), '已添加的插件会与 Antigravity 远程环境同步。');
+assert.strictEqual(testTranslate('Robotics & Hardware Engineering'), '机器人与硬件工程');
+assert.strictEqual(testTranslate('Explore other marketplace plugins'), '探索扩展市场中的其他插件');
+assert.strictEqual(testTranslate('See 6 more'), '查看其余 6 项');
+assert.strictEqual(testTranslate('+ See 6 more'), '+ 查看其余 6 项');
+assert.strictEqual(testTranslate('Close foo.ts'), '关闭 foo.ts');
+assert.strictEqual(testTranslate('Close .env'), '关闭 .env');
+assert.strictEqual(testTranslate('Close .'), null, 'Bare dot must not match Close <file>');
+assert.strictEqual(testTranslate('Close v1.2'), null, 'Version-like dotted token must not match Close <file>');
+assert.strictEqual(testTranslate('Close 1.0'), null, 'Numeric dotted token must not match Close <file>');
+for (const word of ['all', 'source', 'light', 'dark', 'science', 'business', 'refresh', 'plugins']) {
+  assert.strictEqual(testTranslate(word), null, `Lowercase single word "${word}" must stay untranslated`);
+}
+assert.strictEqual(testTranslate('Most popular first'), '按热门程度排序');
+assert.strictEqual(testTranslate('Create plugin'), '创建插件');
+assert.strictEqual(testTranslate('Built In'), '内置');
+assert.strictEqual(testTranslate('Copy Config File Path'), '复制配置文件路径');
+assert.strictEqual(testTranslate('10 tools enabled'), '已启用 10 个工具');
+assert.strictEqual(testTranslate('1 tool enabled'), '已启用 1 个工具');
+assert.strictEqual(testTranslate('Add Skill'), '添加 Skill');
+assert.strictEqual(testTranslate('Upload all local (3)'), '上传全部本地项 (3)');
+assert.strictEqual(testTranslate('All'), '全部');
+assert.strictEqual(testTranslate('Source'), '来源');
+assert.strictEqual(testTranslate('No custom agents yet.'), '暂无自定义智能体。');
+assert.strictEqual(testTranslate('See 10 more skills and rules'), '查看其余 10 个 Skill 与 Rule');
+assert.strictEqual(testTranslate('Filter skills and rules: All'), '筛选 Skills 与 Rules：全部');
+assert.strictEqual(
+  testTranslate('Google does not control the availability or functionality of third party developer tools. Your data from third party developer tools connected to your Antigravity instance may be shared with Google. Google will protect any such data in accordance with the Google Privacy Policy, found here:'),
+  'Google 不控制第三方开发工具的可用性或功能。与您的 Antigravity 实例连接的第三方开发工具的数据可能会共享给 Google。Google 将依据 Google 隐私政策保护所有此类数据，详情请参阅：'
+);
 assert.strictEqual(testTranslate('View Usage'), null, 'Model selector View Usage must stay English');
 assert.strictEqual(testTranslate('Higher limits on AI Ultra'), null, 'Model selector plan subtitle must stay English');
 assert.strictEqual(testTranslate('Upgrade to AI Ultra'), null, 'Model selector upgrade CTA must stay English');
@@ -389,6 +438,26 @@ assert.strictEqual(batchRun.nodes.map((n) => n.nodeValue).join(''), '暂无自�
 assert.strictEqual(charNode.nodeValue, '新建对话');
 global.document.createTreeWalker = origCreateTreeWalker;
 engine.translateTextNode = origTranslateTextNode;
+
+// Bare text nodes directly inside .file-viewer-root .line-content must stay untouched,
+// while text inside an inline <button> inside .line-content still translates.
+const lineContentEl = {
+  nodeType: 1,
+  matches: (sel) => sel === '.file-viewer-root .line-content',
+  closest: () => null,
+};
+const bareLineText = { nodeType: 3, nodeValue: 'Source', parentElement: lineContentEl, previousSibling: null, nextSibling: null };
+engine.translateTextNode(bareLineText);
+assert.strictEqual(bareLineText.nodeValue, 'Source', 'Bare text node inside .file-viewer-root .line-content must not translate');
+
+const inlineBtnEl = {
+  nodeType: 1,
+  matches: () => false,
+  closest: () => null,
+};
+const inlineBtnText = { nodeType: 3, nodeValue: 'Close foo.ts', parentElement: inlineBtnEl, previousSibling: null, nextSibling: null };
+engine.translateTextNode(inlineBtnText);
+assert.strictEqual(inlineBtnText.nodeValue, '关闭 foo.ts', 'Text inside inline button inside .line-content must stay translatable');
 
 console.log('ENGINE_PROBE_OK');
 `;

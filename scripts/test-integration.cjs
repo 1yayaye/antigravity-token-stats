@@ -766,6 +766,7 @@ test('Standalone C# .exe installer & JS patcher: corrupt app.asar never overwrit
     }
     assert(jsFailed, 'JS patch must fail on corrupted app.asar');
     assert(fs.readFileSync(path.join(jsResDir, 'app.asar.backup')).equals(validBuf), 'JS patch must preserve existing valid backup on failure');
+    assert(!fs.existsSync(path.join(tmpRoot, 'js-dev.path')), 'JS patch must not write dev-bundle.path when patching fails');
 
     // 2. C# installer must keep valid backup when app.asar is corrupted
     const csResDir = path.join(tmpRoot, 'cs', 'resources');

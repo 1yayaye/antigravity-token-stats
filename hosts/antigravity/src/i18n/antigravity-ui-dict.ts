@@ -4,7 +4,7 @@
  *
  * Deliberately absent, i.e. stays English: product names (Antigravity, Google AI Pro/Ultra, Chrome,
  * Walkthrough), developer terms (Artifacts, Artifact, Diff, Code Diff, Tokens, Review, Turbo, Tab,
- * Fork, MCP, API, JavaScript, Tier), the Customizations tabs (Skills, Rules, MCP Servers, Plugins,
+ * Fork, MCP, API, JavaScript, Tier), the Customizations tabs (Skills, Rules, MCP Servers,
  * Hooks), and the thinking-effort ladder (Low / Medium / High / Extra High). Adding Chinese for these
  * is a regression; scripts/test-i18n-engine.cjs asserts they stay out of the map.
  */
@@ -313,7 +313,7 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Setup Jetski Chat': '配置 Jetski 聊天机器人',
 
   // === Customizations & Plugins ===
-  // Customizations tabs (Skills / Rules / MCP Servers / Plugins / Hooks) stay English.
+  // Customizations tabs (Skills / Rules / MCP Servers / Hooks) stay English; Plugins is translated.
   'Add Customization': '添加自定义配置',
   'Enable': '启用',
   'Disable': '停用',
@@ -406,7 +406,31 @@ export const UI_EXACT_MAP: Record<string, string> = {
 
   // === Settings: Models & Quota ===
   'Models & Usage': '模型与用量',
+  'Configure model selection, orchestrator routing, and API keys.': '配置模型选择、编排器路由与 API 密钥。',
+  'Manage your plan, model quota, and credits.': '管理您的订阅计划、模型配额与抵扣积分。',
   'Manage your model quota and credits.': '管理您的模型配额与抵扣积分。',
+  'Light': '浅色',
+  'Dark': '深色',
+  'Background color picker': '背景色取色器',
+  'Foreground color picker': '前景色取色器',
+  'Accent color picker': '强调色取色器',
+
+  // === File Viewer (2.43+) ===
+  'Toggle Word Wrap (Alt+Z)': '切换自动换行 (Alt+Z)',
+  'Enable Word Wrap (Alt+Z)': '开启自动换行 (Alt+Z)',
+  'Disable Word Wrap (Alt+Z)': '关闭自动换行 (Alt+Z)',
+  'Refresh': '刷新',
+  'Filter files': '筛选文件',
+  'Add inline comment': '添加行内评论',
+  'Fold code block': '折叠代码块',
+  'Unfold code block': '展开代码块',
+  'Download File': '下载文件',
+  'Show in File Explorer': '在文件资源管理器中显示',
+  'Refresh plan and quota': '刷新计划与配额',
+  'Send after the current tool call.': '在当前工具调用完成后发送。',
+  'Press Enter to send, Shift+Enter for a new line.': '按 Enter 发送，按 Shift+Enter 换行。',
+  'Press Ctrl+Enter to send, Enter for a new line.': '按 Ctrl+Enter 发送，按 Enter 换行。',
+  'Delete agent': '删除智能体',
   'Model Credits': '模型额度积分',
   'Enable AI Credit Overages': '允许超额使用 AI 积分',
   'When toggled on, Antigravity will use your AI credits to fulfill model requests once you\'re out of model quota. Antigravity will always use your model quota first before using AI credits.': '开启后，当您的模型配额用尽时，Antigravity 将使用您的 AI 积分继续处理模型请求。Antigravity 将始终优先消耗模型配额，配额不足时才会消耗积分。',
@@ -432,6 +456,38 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'to back up your data and run the migration.': '以提前备份您的个人数据并完成迁移。',
 
   // === Plugins / Customizations ===
+  'Plugins': '插件',
+  'Search plugins...': '搜索插件…',
+  'Filter plugins': '筛选插件',
+  'Added plugins sync with Antigravity remote.': '已添加的插件会与 Antigravity 远程环境同步。',
+  'Featured': '精选',
+  'Category': '分类',
+  'Connect to Google Workspace, including Docs, Sheets, Slides, Drive, Calendar, and Gmail.': '连接 Google Workspace，包含文档、表格、幻灯片、云端硬盘、日历与 Gmail。',
+  'Build on Google\'s developer platforms, including Android, Chrome, Gemini, and Google Cloud.': '基于 Google 开发者平台构建，包含 Android、Chrome、Gemini 与 Google Cloud。',
+  'Design, Creative & Media': '设计、创意与媒体',
+  'Design, creative, and media tools.': '设计、创意与媒体工具。',
+  'Robotics & Hardware Engineering': '机器人与硬件工程',
+  'Robot simulation, planning and control, human-robot interaction, and hardware engineering.': '机器人仿真、规划与控制、人机交互及硬件工程。',
+  'Science': '科学研究',
+  'Agent skills, databases, and interactive viewers for scientific research.': '面向科学研究的智能体技能、数据库与交互式查看器。',
+  'Productivity & Project Management': '效率与项目管理',
+  'Plan work, track issues, sign documents, and manage your notes and files.': '规划工作、跟踪任务、签署文档并管理笔记与文件。',
+  'Cloud Hosting & Deployment': '云托管与部署',
+  'Deploy and host your apps, sites, and their backends.': '部署与托管应用、网站及其后端服务。',
+  'Developer Tools': '开发者工具',
+  'APIs, services, and tools to build, test, secure, and run your apps.': '用于构建、测试、加固与运行应用的 API、服务和工具。',
+  'Business': '商业与办公',
+  'Payments, CRM, accounting, data, identity, customer support, marketing, and workflow automation.': '支付、CRM、财务、数据、身份认证、客服、营销与工作流自动化。',
+  'Explore other marketplace plugins': '探索扩展市场中的其他插件',
+  'Most popular first': '按热门程度排序',
+  'Create plugin': '创建插件',
+  'Built In': '内置',
+  'Copy Config File Path': '复制配置文件路径',
+  'Add Skill': '添加 Skill',
+  'No custom agents yet.': '暂无自定义智能体。',
+  'All': '全部',
+  'Source': '来源',
+  'Google does not control the availability or functionality of third party developer tools. Your data from third party developer tools connected to your Antigravity instance may be shared with Google. Google will protect any such data in accordance with the Google Privacy Policy, found here:': 'Google 不控制第三方开发工具的可用性或功能。与您的 Antigravity 实例连接的第三方开发工具的数据可能会共享给 Google。Google 将依据 Google 隐私政策保护所有此类数据，详情请参阅：',
   'Build With Google Plugins': 'Build With Google 插件',
   'Browse and enable plugins from the Build With Google catalog.': '浏览并启用来自 Build With Google 目录的功能插件。',
   'Customize': '个性化自定义',
@@ -1494,18 +1550,6 @@ export const UI_EXACT_MAP: Record<string, string> = {
   'Changes plugins can make without asking.': '插件无需询问即可进行的更改。',
 };
 
-// Sentence-case view so variants like "New conversation" still translate.
-const UI_EXACT_MAP_LOWER: Record<string, string> = Object.fromEntries(
-  Object.entries(UI_EXACT_MAP).map(([en, zh]) => [en.toLowerCase(), zh])
-);
-
-export function lookupTranslation(trimmed: string): string | undefined {
-  // Object.hasOwn avoids returning inherited members (constructor, toString, __proto__, ...).
-  if (Object.hasOwn(UI_EXACT_MAP, trimmed)) return UI_EXACT_MAP[trimmed];
-  const lower = trimmed.toLowerCase();
-  return Object.hasOwn(UI_EXACT_MAP_LOWER, lower) ? UI_EXACT_MAP_LOWER[lower] : undefined;
-}
-
 // Dynamic RegExp rules for numbers, elapsed times, and variable strings
 export const UI_DYNAMIC_RULES: DynamicRule[] = [
   // Thought for 12.3s / Thought for 4 seconds
@@ -1721,10 +1765,6 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
     replace: '新增 $1 行，删除 $2 行'
   },
   {
-    pattern: /^Unfold lines (\d+)-(\d+)$/i,
-    replace: '展开第 $1-$2 行'
-  },
-  {
     pattern: /^Send all \((\d+)\)$/i,
     replace: '全部发送 ($1)'
   },
@@ -1758,7 +1798,11 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
   },
   {
     pattern: /^Filter skills and rules:\s*(.+)$/i,
-    replace: '筛选 Skills 与 Rules：$1'
+    replace: (_m, val) => {
+      const k = val.trim().toLowerCase();
+      const label = k === 'all' ? '全部' : (k === 'built-in' || k === 'built in') ? '内置' : k === 'global' ? '全局' : k === 'workspace' ? '工作区' : val;
+      return `筛选 Skills 与 Rules：${label}`;
+    }
   },
   {
     pattern: /^Plugins in (.+)$/i,
@@ -2021,6 +2065,33 @@ export const UI_DYNAMIC_RULES: DynamicRule[] = [
       const surfaceZh = surface.toLowerCase() === 'remote' ? '远程' : surface;
       return `配置本地与${surfaceZh}环境的远程控制、网络密钥、环境变量与运行时设置。`;
     }
+  },
+  // v2.43.0 file viewer dynamic labels
+  {
+    pattern: /^Close\s+([^\s/\\]*\.[a-z][a-z0-9_-]{0,11})$/i,
+    replace: '关闭 $1'
+  },
+  {
+    pattern: /^(Fold|Unfold)\s+lines\s+(\d+-\d+)$/i,
+    replace: (_m, action, range) =>
+      `${action.toLowerCase() === 'fold' ? '折叠' : '展开'}第 ${range} 行`
+  },
+  // v2.43.0 plugins & customizations dynamic labels
+  {
+    pattern: /^(\+\s*)?See\s+(\d+)\s+more$/i,
+    replace: (_m, plus, count) => `${plus ? '+ ' : ''}查看其余 ${count} 项`
+  },
+  {
+    pattern: /^(\d+)\s+tools?\s+enabled$/i,
+    replace: '已启用 $1 个工具'
+  },
+  {
+    pattern: /^Upload all local\s*\((\d+)\)$/i,
+    replace: '上传全部本地项 ($1)'
+  },
+  {
+    pattern: /^See\s+(\d+)\s+more\s+skills\s+and\s+rules$/i,
+    replace: '查看其余 $1 个 Skill 与 Rule'
   }
 ];
 
@@ -2033,6 +2104,8 @@ export const EXCLUSION_SELECTORS = [
   '.prism',
   '.syntax-highlighter',
   '[data-syntax-highlighter]',
+  '.file-viewer-root .line-content > :not(button)',
+  '.file-viewer-root table',
   '[data-message-content]',
   '.prose',
   '.markdown-body',

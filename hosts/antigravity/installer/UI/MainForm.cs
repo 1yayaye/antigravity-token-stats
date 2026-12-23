@@ -7,6 +7,8 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using AntiTokenSetup.Models;
@@ -18,6 +20,7 @@ namespace AntiTokenSetup.UI
     {
         private readonly ContractData _contract;
         private readonly string _initialDir;
+        private readonly CancellationTokenSource _closeCts = new CancellationTokenSource();
         private bool _isChinese;
         private bool _isBusy;
         private bool _suppressProxySelectionEvent;
@@ -132,6 +135,45 @@ namespace AntiTokenSetup.UI
         }
 
         private const int WS_EX_COMPOSITED = 0x02000000;
+        private const int ASFW_ANY = -1;
+        private const int SW_SHOW = 5;
+        private const int SW_RESTORE = 9;
+
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int dwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (!e.Cancel)
+            {
+                try { _closeCts.Cancel(); } catch { }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _closeCts.Dispose();
+            }
+            base.Dispose(disposing);
+        }
 
         protected override CreateParams CreateParams
         {
@@ -924,7 +966,7 @@ namespace AntiTokenSetup.UI
             UpdateInstallButtonText();
             _btnProxyOnly.Text = T("仅更新代理", "Update Proxy Only");
             _btnUninstall.Text = T("卸载 / 还原出厂", "Uninstall / Restore Factory");
-            _chkLaunchAfter.Text = T("完成后启动 Antigravity", "Launch when done");
+            _chkLaunchAfter.Text = T("完成后启动并自动关闭", "Launch & close when done");
             }
             finally
             {
@@ -982,6 +1024,7 @@ namespace AntiTokenSetup.UI
             _btnInstall.Enabled = enabled;
             _btnProxyOnly.Enabled = enabled;
             _btnUninstall.Enabled = enabled;
+            _chkLaunchAfter.Enabled = enabled;
             UpdateProxyInputsEnabled();
         }
 
@@ -1497,11 +1540,13 @@ namespace AntiTokenSetup.UI
 
             string rootDir = _currentInstall.RootDir;
             string resourcesDir = _currentInstall.ResourcesDir;
+            string exePath = _currentInstall.ExePath;
             bool enableProxy = _chkEnableProxy.Checked;
             bool includeZhPack = _chkZhPack.Checked;
             string proxyHost = string.IsNullOrWhiteSpace(_selectedProxyHost) ? "127.0.0.1" : _selectedProxyHost;
             int proxyPort = (int)_numPort.Value;
             string proxyType = _rbHttp.Checked ? "http" : "socks5";
+            bool closingSilently = false;
 
             SetBusy(true);
             try
@@ -1542,15 +1587,16 @@ namespace AntiTokenSetup.UI
                     "✓ 安装完成！请在 Antigravity 中点击 Settings -> Usage Stats。",
                     "✓ Installation complete! Open Settings -> Usage Stats inside Antigravity."));
 
-                if (_chkLaunchAfter.Checked && File.Exists(_currentInstall.ExePath))
-                {
-                    LaunchAntigravity(_currentInstall.ExePath, _currentInstall.RootDir);
-                }
-
-                MessageBox.Show(this,
+                if (await CompleteWithOptionalLaunchAsync(
+                    _chkLaunchAfter.Checked && File.Exists(exePath),
+                    exePath,
+                    rootDir,
                     T("安装成功！\n打开 Antigravity 后进入 Settings -> Usage Stats 即可查看统计看板。",
-                      "Installation succeeded!\nOpen Settings -> Usage Stats in Antigravity to view the dashboard."),
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                      "Installation succeeded!\nOpen Settings -> Usage Stats in Antigravity to view the dashboard.")))
+                {
+                    closingSilently = true;
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -1559,8 +1605,11 @@ namespace AntiTokenSetup.UI
             }
             finally
             {
-                SetBusy(false);
-                InspectCurrentPathFromUi();
+                if (!closingSilently && !IsDisposed && !Disposing)
+                {
+                    SetBusy(false);
+                    InspectCurrentPathFromUi();
+                }
             }
         }
 
@@ -1570,9 +1619,11 @@ namespace AntiTokenSetup.UI
             if (!EnsurePreconditions(requireAsar: false, requireStopProcess: false, requireExeOrAsar: true)) return;
 
             string rootDir = _currentInstall.RootDir;
+            string exePath = _currentInstall.ExePath;
             string proxyHost = string.IsNullOrWhiteSpace(_selectedProxyHost) ? "127.0.0.1" : _selectedProxyHost;
             int proxyPort = (int)_numPort.Value;
             string proxyType = _rbHttp.Checked ? "http" : "socks5";
+            bool closingSilently = false;
 
             string targetDll = Path.Combine(rootDir, "version.dll");
             bool dllMatches = false;
@@ -1617,15 +1668,16 @@ namespace AntiTokenSetup.UI
                 AppendLog(T($"代理日志目录: {ResolveProxyLogPath(rootDir)}", $"Proxy log directory: {ResolveProxyLogPath(rootDir)}"));
                 AppendLog(T("✓ 本地进程代理更新完成。", "✓ Local process proxy updated."));
 
-                if (_chkLaunchAfter.Checked && !EnvironmentDetector.IsAntigravityRunning() && File.Exists(_currentInstall.ExePath))
-                {
-                    LaunchAntigravity(_currentInstall.ExePath, _currentInstall.RootDir);
-                }
-
-                MessageBox.Show(this,
+                if (await CompleteWithOptionalLaunchAsync(
+                    _chkLaunchAfter.Checked && !EnvironmentDetector.IsAntigravityRunning() && File.Exists(exePath),
+                    exePath,
+                    rootDir,
                     T($"本地进程代理已配置为 {proxyType}://{proxyHost}:{proxyPort}。",
-                      $"Local process proxy configured as {proxyType}://{proxyHost}:{proxyPort}."),
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                      $"Local process proxy configured as {proxyType}://{proxyHost}:{proxyPort}.")))
+                {
+                    closingSilently = true;
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -1634,8 +1686,11 @@ namespace AntiTokenSetup.UI
             }
             finally
             {
-                SetBusy(false);
-                InspectCurrentPathFromUi();
+                if (!closingSilently && !IsDisposed && !Disposing)
+                {
+                    SetBusy(false);
+                    InspectCurrentPathFromUi();
+                }
             }
         }
 
@@ -1700,22 +1755,168 @@ namespace AntiTokenSetup.UI
             return Path.Combine(Path.GetTempPath(), "antigravity-proxy-logs");
         }
 
-        private void LaunchAntigravity(string exePath, string workDir)
+        private enum LaunchOutcome
         {
+            Failed,
+            TimedOut,
+            Shown
+        }
+
+        private async Task<bool> CompleteWithOptionalLaunchAsync(bool shouldLaunch, string exePath, string rootDir, string successMessage)
+        {
+            if (IsDisposed || Disposing) return true;
+
+            string message = successMessage;
+            MessageBoxIcon icon = MessageBoxIcon.Information;
+
+            if (shouldLaunch)
+            {
+                var outcome = await LaunchAntigravityAsync(exePath, rootDir, _closeCts.Token);
+                if (IsDisposed || Disposing) return true;
+
+                if (outcome == LaunchOutcome.Shown)
+                {
+                    Close();
+                    return true;
+                }
+
+                icon = MessageBoxIcon.Warning;
+                message += outcome == LaunchOutcome.TimedOut
+                    ? T("\n\nAntigravity 已启动，但 10 秒内未检测到可见窗口，请检查是否已在后台运行。",
+                        "\n\nAntigravity was launched, but no visible window appeared within 10s.")
+                    : T("\n\n但自动启动 Antigravity 失败，请手动启动。",
+                        "\n\nHowever, launching Antigravity automatically failed. Please launch it manually.");
+            }
+
+            if (IsDisposed || Disposing) return true;
+            MessageBox.Show(this, message, Text, MessageBoxButtons.OK, icon);
+            return false;
+        }
+
+        private async Task<LaunchOutcome> LaunchAntigravityAsync(string exePath, string workDir, CancellationToken cancelToken)
+        {
+            Process proc = null;
             try
             {
-                Process.Start(new ProcessStartInfo
+                AllowSetForegroundWindow(ASFW_ANY);
+                proc = Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,
                     WorkingDirectory = workDir,
+                    WindowStyle = ProcessWindowStyle.Normal,
                     UseShellExecute = true
                 });
                 AppendLog(T("已启动 Antigravity.exe。", "Launched Antigravity.exe."));
+                AppendLog(T("正在等待 Antigravity 窗口显示到前台...", "Waiting for Antigravity window to come to front..."));
+
+                // Keep the installer alive briefly so Windows retains foreground activation rights
+                // until Electron finishes creating its main window.
+                IntPtr hWnd = await Task.Run(() => WaitForMainWindow(proc, exePath, timeoutMs: 10000, cancelToken));
+                if (hWnd == IntPtr.Zero)
+                {
+                    return LaunchOutcome.TimedOut;
+                }
+                if (!IsDisposed && !Disposing && GetForegroundWindow() == Handle)
+                {
+                    ShowWindow(hWnd, IsIconic(hWnd) ? SW_RESTORE : SW_SHOW);
+                    SetForegroundWindow(hWnd);
+                }
+                return LaunchOutcome.Shown;
             }
             catch (Exception ex)
             {
-                AppendLog(T($"启动 Antigravity 失败: {ex.Message}", $"Failed to launch Antigravity: {ex.Message}"));
+                if (!IsDisposed && !Disposing && !cancelToken.IsCancellationRequested)
+                {
+                    AppendLog(T($"启动 Antigravity 失败: {ex.Message}", $"Failed to launch Antigravity: {ex.Message}"));
+                }
+                return LaunchOutcome.Failed;
             }
+            finally
+            {
+                proc?.Dispose();
+            }
+        }
+
+        private static IntPtr WaitForMainWindow(Process launchedProc, string exePath, int timeoutMs, CancellationToken cancelToken)
+        {
+            string procName = Path.GetFileNameWithoutExtension(exePath);
+            string fullTarget = "";
+            try { fullTarget = Path.GetFullPath(exePath); } catch { }
+
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs && !cancelToken.IsCancellationRequested)
+            {
+                if (launchedProc != null)
+                {
+                    try
+                    {
+                        if (!launchedProc.HasExited)
+                        {
+                            launchedProc.Refresh();
+                            IntPtr h = launchedProc.MainWindowHandle;
+                            if (h != IntPtr.Zero && IsWindowVisible(h))
+                            {
+                                return h;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                // Fallback for launcher stubs / multi-process Electron startup
+                if (!string.IsNullOrEmpty(procName))
+                {
+                    Process[] procs = null;
+                    try { procs = Process.GetProcessesByName(procName); } catch { }
+                    if (procs != null)
+                    {
+                        try
+                        {
+                            foreach (var p in procs)
+                            {
+                                if (cancelToken.IsCancellationRequested) return IntPtr.Zero;
+                                try
+                                {
+                                    if (p.HasExited) continue;
+                                    string modPath = EnvironmentDetector.TryGetProcessPath(p.Id);
+                                    if (!string.IsNullOrEmpty(fullTarget))
+                                    {
+                                        if (string.IsNullOrEmpty(modPath) ||
+                                            !string.Equals(Path.GetFullPath(modPath), fullTarget, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            continue;
+                                        }
+                                    }
+                                    IntPtr h = p.MainWindowHandle;
+                                    if (h != IntPtr.Zero && IsWindowVisible(h))
+                                    {
+                                        return h;
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                        finally
+                        {
+                            foreach (var p in procs)
+                            {
+                                p.Dispose();
+                            }
+                        }
+                    }
+                }
+
+                if (cancelToken.IsCancellationRequested) return IntPtr.Zero;
+                try
+                {
+                    if (cancelToken.WaitHandle.WaitOne(150)) return IntPtr.Zero;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return IntPtr.Zero;
+                }
+            }
+            return IntPtr.Zero;
         }
     }
 }

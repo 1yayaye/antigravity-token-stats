@@ -43,6 +43,7 @@ async function runRealDeviceAcceptance() {
           if (msg.id === id) {
             ws.removeEventListener('message', onMsg);
             if (msg.error) rej(new Error(msg.error.message));
+            else if (msg.result?.exceptionDetails) rej(new Error(msg.result.exceptionDetails.exception?.description || msg.result.exceptionDetails.text || 'Runtime evaluation threw an exception'));
             else res(msg.result?.result?.value);
           }
         };
@@ -313,22 +314,29 @@ async function runRealDeviceAcceptance() {
 
         // Step 9: Navigate away from the Stats tab & verify clean unmount
         console.log('\n--- [Step 9: Navigate Away & Verify Clean Unmount] ---');
-        await sendCommand('Runtime.evaluate', {
+        const navResult = await sendCommand('Runtime.evaluate', {
           expression: `(() => {
-            const navBtn = document.getElementById('antigravity-stats-nav-btn');
             const modal = document.querySelector('.settings-modal-container');
-            const modelsBtn = modal
-              ? Array.from(modal.querySelectorAll('button')).find((b) => {
-                  if (b.getAttribute('data-testid') === 'settings-nav-item-Models') return true;
-                  const text = (b.innerText || '').trim();
-                  return text === 'Models' || text === 'Models & Usage' || text === '模型' || text === '模型配置' || text === '模型与用量';
-                })
-              : null;
-            (modelsBtn || navBtn)?.click();
-            return { clicked: !!(modelsBtn || navBtn) };
+            const allButtons = modal ? Array.from(modal.querySelectorAll('button')) : [];
+            const scoped = allButtons.filter((b) => b.closest?.('[class*="group/nav-item"]'));
+            const fallback = scoped.length > 0 ? scoped : allButtons;
+            const targetBtn =
+              allButtons.find((b) => b.getAttribute('data-testid') === 'settings-nav-item-Usage') ||
+              allButtons.find((b) => b.getAttribute('data-testid') === 'settings-nav-item-Models') ||
+              fallback.find((b) => {
+                const text = (b.innerText || '').trim();
+                return text === 'Usage' || text === '用量' || text === 'Models' || text === 'Models & Usage' || text === '模型' || text === '模型配置' || text === '模型与用量';
+              }) ||
+              null;
+            if (!targetBtn) return { clicked: false };
+            targetBtn.click();
+            return { clicked: true };
           })()`,
           returnByValue: true
         });
+        if (!navResult?.clicked) {
+          throw new Error('Could not find Usage or Models nav button in Settings modal');
+        }
         await new Promise(r => setTimeout(r, 600));
 
         const postClose = await sendCommand('Runtime.evaluate', {
